@@ -5076,11 +5076,7 @@ function confirmSaveBudgetSetting() {
   closeBudgetModal();
 }
 // ==========================================
-// 📚 구글 북스 API 검색 & 4단계 도서 책장 엔진
-// ==========================================
-
-// ==========================================
-// 📚 구글 북스 검색 & 4단계 도서 책장 엔진
+// 📚 도서 검색 (구글 북스 + 오픈 라이브러리) & 4단계 도서 책장 엔진
 // ==========================================
 
 function getBooksMaster() {
@@ -5095,7 +5091,9 @@ function saveBooksMaster(data) {
   }
 }
 
-// 구글 북스 검색 (호출량 초과 대비 안전 처리 + 표지 링크 지원)
+// 검색 결과 안전 파싱용 임시 저장소 (따옴표/특수문자 오류 방지)
+window._mingleBookSearchCache = [];
+
 async function searchGoogleBooks() {
   const inputEl = document.getElementById('bookSearchKeyword');
   const query = inputEl ? inputEl.value.trim() : '';
@@ -5105,98 +5103,174 @@ async function searchGoogleBooks() {
   container.classList.remove('hidden');
   container.innerHTML = '<div class="p-2.5 text-center text-xs text-stone-400 animate-pulse">도서 검색 중... 🔍</div>';
 
+  let candidates = [];
+
+  // 1차 시도: 구글 북스 API
   try {
-    let url = 'https://www.googleapis.com/books/v1/volumes?q=' + encodeURIComponent(query) + '&maxResults=8';
-    let res = await fetch(url);
-    let data = await res.json();
-
-    if (data.error || !data.items || data.items.length === 0) {
-      container.innerHTML = `
-        <div class="p-3 text-center text-xs text-stone-600 bg-amber-50/70 border border-amber-200 rounded-xl space-y-1.5">
-          <p class="font-bold text-amber-900">구글 도서관 호출이 원활하지 않아요 🥺</p>
-          <p class="text-[11px] text-stone-500">'${query}' 제목으로 바로 입력하고, 표지는 링크로 예쁘게 넣어보세요!</p>
-          <div class="flex gap-1.5 justify-center pt-1">
-            <button type="button" onclick="applyDirectBookTitle('${query.replace(/'/g, "\\'")}')" class="px-2.5 py-1 bg-amber-200 text-amber-950 font-bold rounded-lg text-xs shadow-2xs">👉 제목 바로 적용</button>
-            <button type="button" onclick="promptCustomCoverUrl()" class="px-2.5 py-1 bg-white border border-amber-300 text-stone-700 font-bold rounded-lg text-xs shadow-2xs">🖼️ 표지 URL 넣기</button>
-          </div>
-        </div>
-      `;
-      return;
+    const gbUrl = 'https://www.googleapis.com/books/v1/volumes?q=' + encodeURIComponent(query) + '&maxResults=8';
+    const gbRes = await fetch(gbUrl);
+    if (gbRes.ok) {
+      const gbData = await gbRes.json();
+      if (!gbData.error && Array.isArray(gbData.items) && gbData.items.length > 0) {
+        candidates = gbData.items.map(item => {
+          const info = item.volumeInfo || {};
+          const rawCover = info.imageLinks ? (info.imageLinks.thumbnail || info.imageLinks.smallThumbnail || '') : '';
+          return {
+            title: info.title || '제목 없음',
+            author: (info.authors || []).join(', ') || info.publisher || '저자 미상',
+            cover: rawCover ? rawCover.replace(/^http:/, 'https:') : '',
+            pageCount: info.pageCount || 0,
+            source: 'Google'
+          };
+        });
+      }
     }
+  } catch (e) {
+    console.warn('구글 북스 호출 실패, 대체 검색으로 전환:', e);
+  }
 
-    container.innerHTML = data.items.map(function(item) {
-      const info = item.volumeInfo || {};
-      const title = (info.title || '제목 없음').replace(/"/g, '&quot;');
-      const author = ((info.authors || []).join(', ') || info.publisher || '저자 미상').replace(/"/g, '&quot;');
-      const cover = info.imageLinks ? (info.imageLinks.thumbnail || info.imageLinks.smallThumbnail || '').replace('http:', 'https:') : 'https://via.placeholder.com/60x85?text=No+Cover';
-      const pageCount = info.pageCount || 0;
+  // 2차 시도: 구글 북스가 비었거나 실패 시 Open Library 검색
+  if (candidates.length === 0) {
+    try {
+      const olUrl = 'https://openlibrary.org/search.json?q=' + encodeURIComponent(query) + '&limit=8';
+      const olRes = await fetch(olUrl);
+      if (olRes.ok) {
+        const olData = await olRes.json();
+        if (Array.isArray(olData.docs) && olData.docs.length > 0) {
+          candidates = olData.docs.map(doc => ({
+            title: doc.title || '제목 없음',
+            author: (doc.author_name || []).join(', ') || '저자 미상',
+            cover: doc.cover_i ? `https://covers.openlibrary.org/b/id/${doc.cover_i}-M.jpg` : '',
+            pageCount: doc.number_of_pages_median || 0,
+            source: 'OpenLibrary'
+          }));
+        }
+      }
+    } catch (e) {
+      console.warn('오픈 라이브러리 호출 실패:', e);
+    }
+  }
 
-      return `
-        <div onclick="selectGoogleBook('${title.replace(/'/g, "\\'")}', '${author.replace(/'/g, "\\'")}', '${cover}', ${pageCount})" class="p-2 bg-white rounded-lg border border-stone-200 flex items-center gap-2.5 cursor-pointer hover:bg-emerald-50 transition-colors">
-          <img src="${cover}" class="w-8 h-11 object-cover rounded shadow-2xs shrink-0" onerror="this.src='https://via.placeholder.com/60x85?text=Cover'">
-          <div class="min-w-0 flex-1">
-            <p class="font-bold text-xs text-stone-800 truncate">${title}</p>
-            <p class="text-[10px] text-stone-500 truncate">${author} · ${pageCount ? pageCount + '쪽' : '페이지 미상'}</p>
-          </div>
-        </div>
-      `;
-    }).join('');
-  } catch (err) {
-    console.error(err);
+  if (candidates.length === 0) {
+    const safeQuery = query.replace(/'/g, "\\'");
     container.innerHTML = `
-      <div class="p-3 text-center text-xs text-stone-600 bg-amber-50/70 border border-amber-200 rounded-xl space-y-1.5">
-        <p class="font-bold text-amber-900">검색 결과를 불러오지 못했어요 😢</p>
-        <button type="button" onclick="applyDirectBookTitle('${query.replace(/'/g, "\\'")}')" class="px-2.5 py-1 bg-amber-200 text-amber-950 font-bold rounded-lg text-xs shadow-2xs">👉 '${query}' 제목으로 쓰기</button>
+      <div class="p-3 text-center text-xs text-stone-600 bg-amber-50/70 border border-amber-200 rounded-xl space-y-2">
+        <p class="font-bold text-amber-900">검색 결과가 없거나 외부 도서관 연결이 지연되고 있어요 🥺</p>
+        <p class="text-[11px] text-stone-500">'${query}' 제목으로 바로 넣고, 폰 사진에서 표지를 골라보세요!</p>
+        <div class="flex flex-wrap gap-1.5 justify-center pt-1">
+          <button type="button" onclick="applyDirectBookTitle('${safeQuery}')" class="px-2.5 py-1 bg-amber-200 text-amber-950 font-bold rounded-lg text-xs shadow-2xs">👉 제목 바로 적용</button>
+          <button type="button" onclick="openMobileCoverPicker()" class="px-2.5 py-1 bg-emerald-100 text-emerald-900 font-bold rounded-lg text-xs shadow-2xs">📱 폰 사진 선택</button>
+          <button type="button" onclick="promptCustomCoverUrl()" class="px-2.5 py-1 bg-white border border-amber-300 text-stone-700 font-bold rounded-lg text-xs shadow-2xs">🔗 URL 입력</button>
+        </div>
       </div>
     `;
+    return;
   }
+
+  window._mingleBookSearchCache = candidates;
+  const fallbackImg = 'https://via.placeholder.com/60x85?text=No+Cover';
+
+  container.innerHTML = candidates.map((book, idx) => {
+    const imgSrc = book.cover || fallbackImg;
+    return `
+      <div onclick="selectCachedBook(${idx})" class="p-2 bg-white rounded-lg border border-stone-200 flex items-center gap-2.5 cursor-pointer hover:bg-emerald-50 transition-colors">
+        <img src="${imgSrc}" class="w-8 h-11 object-cover rounded shadow-2xs shrink-0" onerror="this.src='${fallbackImg}'">
+        <div class="min-w-0 flex-1">
+          <p class="font-bold text-xs text-stone-800 truncate">${escapeHtmlBook(book.title)}</p>
+          <p class="text-[10px] text-stone-500 truncate">${escapeHtmlBook(book.author)} · ${book.pageCount ? book.pageCount + '쪽' : '페이지 미상'}</p>
+        </div>
+      </div>
+    `;
+  }).join('');
 }
 
-// 직접 제목 넣기 & 표지 URL 등록 헬퍼
+function escapeHtmlBook(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function selectCachedBook(index) {
+  const book = window._mingleBookSearchCache[index];
+  if (!book) return;
+  selectGoogleBook(book.title, book.author, book.cover, book.pageCount);
+}
+
+// 직접 제목 넣기 & 폰 사진 업로드/표지 등록 헬퍼
 function applyDirectBookTitle(title) {
   const inp = document.getElementById('bookInputTitle');
   if (inp) inp.value = title;
   document.getElementById('bookSearchResults')?.classList.add('hidden');
 }
 
-function promptCustomCoverUrl() {
-  const url = prompt('원하는 책 표지 이미지 주소(URL)를 붙여넣어 주세요:\n(네이버/구글 이미지 검색에서 "이미지 주소 복사")');
-  if (!url || !url.trim()) return;
-  const cleanUrl = url.trim();
-  const coverUrlInput = document.getElementById('bookCoverUrl');
-  if (coverUrlInput) coverUrlInput.value = cleanUrl;
-
-  const coverImg = document.getElementById('bookPreviewCover');
-  const icon = document.getElementById('bookPreviewIcon');
-  const text = document.getElementById('bookPreviewText');
-
-  if (coverImg) {
-    coverImg.src = cleanUrl;
-    coverImg.classList.remove('hidden');
+function openMobileCoverPicker() {
+  let fileInput = document.getElementById('mingleMobileBookCoverInput');
+  if (!fileInput) {
+    fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    fileInput.id = 'mingleMobileBookCoverInput';
+    fileInput.accept = 'image/*';
+    fileInput.className = 'hidden';
+    fileInput.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      compressImageToDataUrl(file, 320, 0.78, (dataUrl) => {
+        applyBookCoverPreview(dataUrl);
+        document.getElementById('bookSearchResults')?.classList.add('hidden');
+      });
+      fileInput.value = '';
+    });
+    document.body.appendChild(fileInput);
   }
-  if (icon) icon.classList.add('hidden');
-  if (text) text.classList.add('hidden');
-  document.getElementById('bookSearchResults')?.classList.add('hidden');
+  fileInput.click();
 }
 
-function selectGoogleBook(title, author, cover, pageCount) {
-  document.getElementById('bookInputTitle').value = title;
-  document.getElementById('bookInputAuthor').value = author;
-  document.getElementById('bookInputTotalPage').value = pageCount || '';
-  document.getElementById('bookCoverUrl').value = cover;
+function compressImageToDataUrl(file, maxWidth, quality, callback) {
+  const reader = new FileReader();
+  reader.onload = (ev) => {
+    const img = new Image();
+    img.onload = () => {
+      const ratio = img.width > maxWidth ? maxWidth / img.width : 1;
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(img.width * ratio);
+      canvas.height = Math.round(img.height * ratio);
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      callback(canvas.toDataURL('image/jpeg', quality));
+    };
+    img.src = ev.target.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+function applyBookCoverPreview(coverUrl) {
+  const coverUrlInput = document.getElementById('bookCoverUrl');
+  if (coverUrlInput) coverUrlInput.value = coverUrl;
 
   const coverImg = document.getElementById('bookPreviewCover');
   const icon = document.getElementById('bookPreviewIcon');
   const text = document.getElementById('bookPreviewText');
 
-  if (cover && !cover.includes('placeholder')) {
-    coverImg.src = cover;
-    coverImg.classList.remove('hidden');
+  if (coverUrl && !coverUrl.includes('placeholder')) {
+    if (coverImg) {
+      coverImg.src = coverUrl;
+      coverImg.classList.remove('hidden');
+    }
     if (icon) icon.classList.add('hidden');
     if (text) text.classList.add('hidden');
   }
+}
+
+function promptCustomCoverUrl() {
+  const url = prompt('원하는 책 표지 이미지 주소(URL)를 붙여넣어 주세요:');
+  if (!url || !url.trim()) return;
+  applyBookCoverPreview(url.trim());
   document.getElementById('bookSearchResults')?.classList.add('hidden');
 }
+
+function selectGoogleBook(title, author, cover, page
 
 // 도서 저장 로직
 function saveBookMaster() {
