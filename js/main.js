@@ -5270,7 +5270,19 @@ function promptCustomCoverUrl() {
   document.getElementById('bookSearchResults')?.classList.add('hidden');
 }
 
-function selectGoogleBook(title, author, cover, page
+function selectGoogleBook(title, author, cover, page) {
+  const titleEl = document.getElementById('bookInputTitle');
+  const authorEl = document.getElementById('bookInputAuthor');
+  const pageEl = document.getElementById('bookInputTotalPage');
+  if (titleEl) titleEl.value = title;
+  if (authorEl) authorEl.value = author;
+  if (pageEl) pageEl.value = page || '';
+
+  if (typeof applyBookCoverPreview === 'function') {
+    applyBookCoverPreview(cover);
+  }
+  document.getElementById('bookSearchResults')?.classList.add('hidden');
+}
 
 // 도서 저장 로직
 function saveBookMaster() {
@@ -5322,7 +5334,6 @@ function saveBookMaster() {
   saveBooksMaster(books);
   closeBookDetailModal();
 }
-
 // 삭제 로직
 function deleteCurrentBook() {
   const editId = document.getElementById('bookEditId').value;
