@@ -9786,7 +9786,7 @@ function subscribeArchives() {
 // ==========================================
 // 🗄️ 3. 서랍 탭 새로고침 시 튕기는 현상 완벽 픽스
 // ==========================================
-const originalSetDrawerSubTab3 = typeof setDrawerSubTab === 'function' ? setDrawerSubTab : function(){};
+var originalSetDrawerSubTab3 = typeof setDrawerSubTab === 'function' ? setDrawerSubTab : function(){};
 setDrawerSubTab = function(type) {
   originalSetDrawerSubTab3(type);
   try { sessionStorage.setItem('mingle_drawer_subtab', type); } catch(e) {}
