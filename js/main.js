@@ -10878,3 +10878,1089 @@ renderDayRoutineTodos = function() {
     `;
   }).join('');
 };
+
+// =========================================================================
+// 📺 콘텐츠보관함 · 📚 책장 표지 URL 수정 · ✨ 오늘 위젯 & 달력 통합 동기화
+// =========================================================================
+
+window.mingleMediaList = [];
+window.mingleBooksCache = [];
+window.mingleKnitsCache = [];
+window.mingleTodayLogs = [];
+window.mingleCalDaysCache = {};
+
+let currentMediaStatusFilter = 'all';
+let currentMediaPlatformFilter = 'all';
+let todayLogCategory = 'book';
+
+let unsubMediaDrawer = null;
+let unsubTodayActivityLogs = null;
+let unsubCalDiaryDays = null;
+
+// -------------------------------------------------------------------------
+// 1. 초기화 & Firebase 실시간 구독
+// -------------------------------------------------------------------------
+window.addEventListener('DOMContentLoaded', () => {
+  setTimeout(() => {
+    subscribeMediaDrawer();
+    subscribeBooksAndKnitsCache();
+    subscribeTodayActivityLogs(currentDate);
+    subscribeCalDiaryDays();
+  }, 300);
+});
+
+function subscribeMediaDrawer() {
+  if (!db) return;
+  if (unsubMediaDrawer) unsubMediaDrawer();
+  unsubMediaDrawer = db.collection('drawer_media').doc('master')
+    .onSnapshot((doc) => {
+      window.mingleMediaList = doc.exists ? (doc.data().items || []) : [];
+      renderMediaShelf();
+      refreshTodayLogTargetOptions();
+    }, err => console.error('콘텐츠보관함 구독 오류:', err));
+}
+
+function subscribeBooksAndKnitsCache() {
+  if (!db) return;
+  db.collection('drawer_book').doc('master').onSnapshot((doc) => {
+    window.mingleBooksCache = doc.exists ? (doc.data().books || []) : [];
+    if (typeof renderBookShelf === 'function') renderBookShelf();
+    refreshTodayLogTargetOptions();
+  }, err => console.error(err));
+
+  db.collection('knitting_showroom').onSnapshot((snap) => {
+    const arr = [];
+    snap.forEach(d => arr.push({ id: d.id, ...d.data() }));
+    window.mingleKnitsCache = arr;
+    refreshTodayLogTargetOptions();
+  }, err => console.error(err));
+}
+
+function subscribeTodayActivityLogs(dateStr) {
+  if (!db || !dateStr) return;
+  if (unsubTodayActivityLogs) unsubTodayActivityLogs();
+  unsubTodayActivityLogs = db.collection('activity_logs').doc(dateStr)
+    .onSnapshot((doc) => {
+      window.mingleTodayLogs = doc.exists ? (doc.data().logs || []) : [];
+      renderTodayActivityLogs();
+    }, err => console.error('오늘 활동 로그 구독 오류:', err));
+}
+
+function subscribeCalDiaryDays() {
+  if (!db) return;
+  if (unsubCalDiaryDays) unsubCalDiaryDays();
+  const mStr = String(calMonth + 1).padStart(2, '0');
+  const startKey = `${calYear}-${mStr}-01`;
+  const endKey = `${calYear}-${mStr}-31`;
+
+  unsubCalDiaryDays = db.collection('diary_days')
+    .where(firebase.firestore.FieldPath.documentId(), '>=', startKey)
+    .where(firebase.firestore.FieldPath.documentId(), '<=', endKey)
+    .onSnapshot((snap) => {
+      snap.forEach(doc => {
+        window.mingleCalDaysCache[doc.id] = doc.data() || {};
+      });
+      if (typeof renderCalendar === 'function') renderCalendar();
+    }, err => console.error('달력 스탬프 구독 오류:', err));
+}
+
+// 날짜 변경 및 달력 월 변경 훅 연결
+const _origOnDateChangedMedia = typeof onDateChanged === 'function' ? onDateChanged : null;
+onDateChanged = function(val) {
+  if (_origOnDateChangedMedia) _origOnDateChangedMedia(val);
+  subscribeTodayActivityLogs(currentDate);
+};
+
+const _origChangeDateMedia = typeof changeDate === 'function' ? changeDate : null;
+changeDate = function(delta) {
+  if (_origChangeDateMedia) _origChangeDateMedia(delta);
+  subscribeTodayActivityLogs(currentDate);
+};
+
+const _origJumpTodayMedia = typeof jumpToRealToday === 'function' ? jumpToRealToday : null;
+jumpToRealToday = function() {
+  if (_origJumpTodayMedia) _origJumpTodayMedia();
+  subscribeTodayActivityLogs(currentDate);
+};
+
+const _origChangeCalMonthMedia = typeof changeCalMonth === 'function' ? changeCalMonth : null;
+changeCalMonth = function(delta) {
+  if (_origChangeCalMonthMedia) _origChangeCalMonthMedia(delta);
+  subscribeCalDiaryDays();
+};
+
+// -------------------------------------------------------------------------
+// 2. 서랍장 네비게이션 확장 ('media' 콘텐츠보관함 추가)
+// -------------------------------------------------------------------------
+const _origEnterDrawerSubMedia = typeof enterDrawerSub === 'function' ? enterDrawerSub : function(){};
+enterDrawerSub = function(type) {
+  _origEnterDrawerSubMedia(type);
+  const titleElem = document.getElementById('drawerCurrentTitle');
+  const mediaMod = document.getElementById('drawerMediaModule');
+
+  if (type === 'media') {
+    if (titleElem) titleElem.textContent = '📺 콘텐츠보관함';
+    ['note', 'budget', 'book', 'knit'].forEach(t => {
+      const m = document.getElementById(`drawer${t.charAt(0).toUpperCase() + t.slice(1)}Module`);
+      if (m) { m.classList.add('hidden'); m.style.display = 'none'; }
+    });
+    if (mediaMod) {
+      mediaMod.classList.remove('hidden');
+      mediaMod.style.display = 'block';
+    }
+    renderMediaShelf();
+  } else if (mediaMod) {
+    mediaMod.classList.add('hidden');
+    mediaMod.style.display = 'none';
+  }
+};
+
+const _origBackToDrawerHubMedia = typeof backToDrawerHub === 'function' ? backToDrawerHub : function(){};
+backToDrawerHub = function() {
+  _origBackToDrawerHubMedia();
+  const mediaMod = document.getElementById('drawerMediaModule');
+  if (mediaMod) {
+    mediaMod.classList.add('hidden');
+    mediaMod.style.display = 'none';
+  }
+};
+
+// -------------------------------------------------------------------------
+// 3. 독서 책장: 표지 URL 상시 수정 & 미리보기 지원
+// -------------------------------------------------------------------------
+function previewBookCoverFromUrl(url) {
+  const clean = (url || '').trim();
+  const coverImg = document.getElementById('bookPreviewCover');
+  const icon = document.getElementById('bookPreviewIcon');
+  const text = document.getElementById('bookPreviewText');
+  if (!coverImg) return;
+
+  if (clean) {
+    coverImg.src = clean;
+    coverImg.classList.remove('hidden');
+    if (icon) icon.classList.add('hidden');
+    if (text) text.classList.add('hidden');
+  } else {
+    coverImg.src = '';
+    coverImg.classList.add('hidden');
+    if (icon) icon.classList.remove('hidden');
+    if (text) text.classList.remove('hidden');
+  }
+}
+
+function getBooksMaster() {
+  return window.mingleBooksCache || [];
+}
+
+function saveBooksMaster(data) {
+  window.mingleBooksCache = data;
+  if (typeof renderBookShelf === 'function') renderBookShelf();
+  refreshTodayLogTargetOptions();
+  if (db) {
+    db.collection('drawer_book').doc('master').set({ books: data }).catch(console.error);
+  }
+}
+
+function openBookEditModal(id) {
+  const books = getBooksMaster();
+  const b = books.find(item => String(item.id) === String(id));
+  if (!b) return;
+
+  const modal = document.getElementById('bookDetailModal');
+  if (!modal) return;
+
+  document.getElementById('bookEditId').value = b.id;
+  document.getElementById('bookModalTitle').innerHTML = '<span>📚</span> 도서 상세 및 수정';
+  document.getElementById('bookSearchSection')?.classList.add('hidden');
+  document.getElementById('bookModalDeleteBtn')?.classList.remove('hidden');
+
+  document.getElementById('bookInputTitle').value = b.title || '';
+  document.getElementById('bookInputAuthor').value = b.author || '';
+  document.getElementById('bookInputTotalPage').value = b.totalPage || '';
+  document.getElementById('bookCoverUrl').value = b.cover || '';
+  previewBookCoverFromUrl(b.cover || '');
+
+  if (document.getElementById('bookInputStatus')) document.getElementById('bookInputStatus').value = b.status || 'reading';
+  if (document.getElementById('bookInputStartDate')) document.getElementById('bookInputStartDate').value = b.startDate || '';
+  if (document.getElementById('bookInputEndDate')) document.getElementById('bookInputEndDate').value = b.endDate || '';
+  if (document.getElementById('bookInputRating')) document.getElementById('bookInputRating').value = String(b.rating ?? '5');
+
+  const reviewEl = document.getElementById('bookInputReview');
+  if (reviewEl) {
+    reviewEl.value = b.review || '';
+    setTimeout(() => {
+      reviewEl.style.height = '';
+      reviewEl.style.height = reviewEl.scrollHeight + 'px';
+    }, 10);
+  }
+
+  const qContainer = document.getElementById('bookQuotesContainer');
+  if (qContainer) {
+    qContainer.innerHTML = '';
+    if (Array.isArray(b.quotes) && b.quotes.length > 0) {
+      b.quotes.forEach(q => {
+        if (typeof addBookQuoteField === 'function') addBookQuoteField(q.page || '', q.text || '');
+      });
+    } else if (typeof addBookQuoteField === 'function') {
+      addBookQuoteField();
+    }
+  }
+
+  const histSec = document.getElementById('bookHistorySection');
+  const histList = document.getElementById('bookHistoryList');
+  if (histSec && histList) {
+    if (Array.isArray(b.history) && b.history.length > 0) {
+      histSec.classList.remove('hidden');
+      histList.innerHTML = b.history.map(h => `
+        <div class="flex justify-between items-center border-b border-stone-200/50 pb-1 last:border-0">
+          <span><b>${h.date || ''}</b> · ${h.amount || ''} ${h.note ? `(${h.note})` : ''}</span>
+        </div>
+      `).join('');
+    } else {
+      histSec.classList.add('hidden');
+    }
+  }
+
+  modal.classList.remove('hidden');
+}
+
+function closeBookDetailModal() {
+  document.getElementById('bookDetailModal')?.classList.add('hidden');
+}
+
+function addBookQuoteField(pageVal = '', textVal = '') {
+  const container = document.getElementById('bookQuotesContainer');
+  if (!container) return;
+  const row = document.createElement('div');
+  row.className = 'flex gap-1.5 items-center';
+  row.innerHTML = `
+    <input type="text" value="${pageVal}" placeholder="p.12" class="quote-page-input w-14 bg-white border border-amber-200 rounded-lg px-2 py-1 text-[11px] text-center font-mono">
+    <input type="text" value="${textVal.replace(/"/g, '&quot;')}" placeholder="인상깊은 문장..." class="quote-text-input flex-1 bg-white border border-amber-200 rounded-lg px-2 py-1 text-[11px]">
+    <button type="button" onclick="this.parentElement.remove()" class="text-stone-300 hover:text-rose-500 text-xs px-1">✕</button>
+  `;
+  container.appendChild(row);
+}
+
+// -------------------------------------------------------------------------
+// 4. 유튜브 썸네일 자동 추출 & 포스터 미리보기
+// -------------------------------------------------------------------------
+function extractYoutubeThumbnail(url) {
+  if (!url) return '';
+  const match = url.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/|v\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
+  return match && match[1] ? `https://img.youtube.com/vi/${match[1]}/hqdefault.jpg` : '';
+}
+
+function onMediaLinkInput(url) {
+  const ytThumb = extractYoutubeThumbnail(url);
+  if (ytThumb) {
+    const coverInput = document.getElementById('mediaCoverUrl');
+    const catSelect = document.getElementById('mediaInputCategory');
+    const platSelect = document.getElementById('mediaInputPlatform');
+    if (coverInput && !coverInput.value.trim()) {
+      coverInput.value = ytThumb;
+      previewMediaCoverFromUrl(ytThumb);
+    }
+    if (catSelect) catSelect.value = '유튜브';
+    if (platSelect) platSelect.value = '유튜브';
+  }
+}
+
+function previewMediaCoverFromUrl(url) {
+  const clean = (url || '').trim();
+  const img = document.getElementById('mediaPreviewCover');
+  const icon = document.getElementById('mediaPreviewIcon');
+  if (!img) return;
+  if (clean) {
+    img.src = clean;
+    img.classList.remove('hidden');
+    if (icon) icon.classList.add('hidden');
+  } else {
+    img.src = '';
+    img.classList.add('hidden');
+    if (icon) icon.classList.remove('hidden');
+  }
+}
+
+// -------------------------------------------------------------------------
+// 5. 콘텐츠보관함 필터링 & 렌더링 (상단 미니 통계 + 목록 카드)
+// -------------------------------------------------------------------------
+function filterMediaStatus(status) {
+  currentMediaStatusFilter = status;
+  document.querySelectorAll('.media-status-btn').forEach(btn => {
+    btn.className = btn.dataset.status === status
+      ? 'media-status-btn px-2.5 py-1 rounded-full bg-stone-800 text-white font-bold whitespace-nowrap shrink-0'
+      : 'media-status-btn px-2.5 py-1 rounded-full bg-stone-100 text-stone-600 font-medium whitespace-nowrap shrink-0';
+  });
+  renderMediaShelf();
+}
+
+function filterMediaPlatform(platform) {
+  currentMediaPlatformFilter = platform;
+  document.querySelectorAll('.media-plat-btn').forEach(btn => {
+    btn.className = btn.dataset.platform === platform
+      ? 'media-plat-btn px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-900 font-bold whitespace-nowrap shrink-0'
+      : 'media-plat-btn px-2 py-0.5 rounded-md bg-stone-50 text-stone-500 border border-stone-200 whitespace-nowrap shrink-0';
+  });
+  renderMediaShelf();
+}
+
+function renderMediaShelf() {
+  const container = document.getElementById('mediaShelfList');
+  if (!container) return;
+
+  const items = window.mingleMediaList || [];
+
+  // 📊 상단 미니 통계 계산
+  const thisYear = currentDate.slice(0, 4);
+  const thisMonth = currentDate.slice(0, 7);
+  const completedThisYear = items.filter(i => i.status === 'completed' && (!i.endDate || i.endDate.startsWith(thisYear))).length;
+  let monthLogsCount = 0;
+  items.forEach(i => {
+    (i.logs || []).forEach(l => {
+      if (l.date && l.date.startsWith(thisMonth)) monthLogsCount++;
+    });
+  });
+  const ratedItems = items.filter(i => parseFloat(i.rating) > 0);
+  const avgRating = ratedItems.length > 0
+    ? (ratedItems.reduce((acc, cur) => acc + parseFloat(cur.rating), 0) / ratedItems.length).toFixed(1)
+    : '0.0';
+
+  const elYear = document.getElementById('mediaStatCompletedYear');
+  const elMonth = document.getElementById('mediaStatLogsMonth');
+  const elAvg = document.getElementById('mediaStatAvgRating');
+  if (elYear) elYear.innerText = `${completedThisYear}편`;
+  if (elMonth) elMonth.innerText = `${monthLogsCount}회`;
+  if (elAvg) elAvg.innerText = `⭐ ${avgRating}`;
+
+  // 필터 적용
+  const filtered = items.filter(item => {
+    const matchStatus = currentMediaStatusFilter === 'all' || item.status === currentMediaStatusFilter;
+    const matchPlat = currentMediaPlatformFilter === 'all' || item.platform === currentMediaPlatformFilter;
+    return matchStatus && matchPlat;
+  });
+
+  if (filtered.length === 0) {
+    container.innerHTML = `
+      <div class="bg-stone-50 rounded-xl p-6 text-center text-stone-400 text-xs border border-stone-200">
+        <p>등록된 콘텐츠가 없어요 📺</p>
+        <p class="text-[10px] mt-1">[+ 작품 등록]을 눌러 영화·드라마·유튜브를 추가해보세요!</p>
+      </div>
+    `;
+    return;
+  }
+
+  const statusBadges = {
+    wish: '<span class="bg-stone-100 text-stone-600 border border-stone-200 text-[9px] px-1.5 py-0.2 rounded font-bold">위시 👀</span>',
+    watching: '<span class="bg-indigo-50 text-indigo-800 border border-indigo-200 text-[9px] px-1.5 py-0.2 rounded font-bold">보는 중 ▶️</span>',
+    completed: '<span class="bg-amber-50 text-amber-900 border border-amber-200 text-[9px] px-1.5 py-0.2 rounded font-bold">완주 🏆</span>',
+    stopped: '<span class="bg-rose-50 text-rose-800 border border-rose-200 text-[9px] px-1.5 py-0.2 rounded font-bold">보류·하차</span>'
+  };
+
+  const signalIcons = { green: '🟢', yellow: '🟡', red: '🔴', none: '' };
+
+  container.innerHTML = filtered.map(item => {
+    const latestLog = (item.logs && item.logs.length > 0) ? item.logs[0] : null;
+    const sig = signalIcons[item.signal] || '';
+    const ratingVal = parseFloat(item.rating) || 0;
+    const rewatchBadge = parseInt(item.rewatch, 10) >= 2
+      ? `<span class="text-[9px] bg-purple-50 text-purple-700 border border-purple-200 px-1 rounded font-bold">🔁${item.rewatch}회차</span>`
+      : '';
+
+    return `
+      <div onclick="openMediaViewModal('${item.id}')" class="p-3 bg-white rounded-xl border border-stone-200 shadow-2xs hover:border-indigo-300 transition-all cursor-pointer flex gap-3">
+        <div class="w-12 h-16 rounded-md border border-stone-200 bg-stone-100 shrink-0 overflow-hidden flex items-center justify-center">
+          ${item.cover
+            ? `<img src="${item.cover}" class="w-full h-full object-cover" onerror="this.style.display='none'">`
+            : `<span class="text-lg">🎬</span>`}
+        </div>
+        <div class="flex-1 min-w-0 flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between gap-1">
+              <h4 class="font-bold text-xs text-stone-800 truncate">${sig ? sig + ' ' : ''}${item.title}</h4>
+              ${statusBadges[item.status] || ''}
+            </div>
+            <div class="flex items-center gap-1 flex-wrap mt-0.5 text-[10px] text-stone-500">
+              <span class="bg-stone-100 px-1.5 py-0.2 rounded font-medium">${item.category || '드라마'}</span>
+              <span class="bg-indigo-50/70 text-indigo-700 px-1.5 py-0.2 rounded font-semibold">${item.platform || 'OTT'}</span>
+              ${rewatchBadge}
+            </div>
+          </div>
+          <div class="flex items-center justify-between mt-1.5 text-[10px]">
+            <span class="text-amber-500 font-medium">${ratingVal > 0 ? getRatingStars(ratingVal) + ' ' + ratingVal.toFixed(1) : '<span class="text-stone-300">별점 미등록</span>'}</span>
+            ${latestLog
+              ? `<span class="text-indigo-700 bg-indigo-50 px-1.5 py-0.2 rounded font-semibold truncate max-w-[120px]">최근: ${latestLog.episode}</span>`
+              : (item.wishMemo ? `<span class="text-stone-400 truncate max-w-[120px]">💡 ${item.wishMemo}</span>` : '')}
+          </div>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+// -------------------------------------------------------------------------
+// 6. 콘텐츠보관함 등록/수정 모달 제어
+// -------------------------------------------------------------------------
+function openMediaModal(editId = null) {
+  const modal = document.getElementById('mediaDetailModal');
+  if (!modal) return;
+
+  document.getElementById('mediaEditId').value = editId || '';
+  document.getElementById('mediaQuotesContainer').innerHTML = '';
+
+  if (editId) {
+    const item = (window.mingleMediaList || []).find(m => String(m.id) === String(editId));
+    if (!item) return;
+
+    document.getElementById('mediaModalTitle').innerHTML = '<span>📺</span> 작품 정보 수정';
+    document.getElementById('mediaModalDeleteBtn')?.classList.remove('hidden');
+
+    document.getElementById('mediaInputTitle').value = item.title || '';
+    document.getElementById('mediaLinkUrl').value = item.linkUrl || '';
+    document.getElementById('mediaCoverUrl').value = item.cover || '';
+    previewMediaCoverFromUrl(item.cover || '');
+
+    document.getElementById('mediaInputCategory').value = item.category || '드라마';
+    document.getElementById('mediaInputPlatform').value = item.platform || '넷플릭스';
+    document.getElementById('mediaInputStatus').value = item.status || 'watching';
+    document.getElementById('mediaInputRewatch').value = String(item.rewatch || '1');
+    document.getElementById('mediaInputStartDate').value = item.startDate || '';
+    document.getElementById('mediaInputEndDate').value = item.endDate || '';
+    document.getElementById('mediaInputSignal').value = item.signal || 'none';
+    document.getElementById('mediaInputRating').value = String(item.rating ?? '0');
+    document.getElementById('mediaInputWishMemo').value = item.wishMemo || '';
+    document.getElementById('mediaInputTags').value = item.tags || '';
+
+    const revEl = document.getElementById('mediaInputReview');
+    revEl.value = item.review || '';
+    setTimeout(() => { revEl.style.height = ''; revEl.style.height = revEl.scrollHeight + 'px'; }, 10);
+
+    if (Array.isArray(item.quotes) && item.quotes.length > 0) {
+      item.quotes.forEach(q => addMediaQuoteField(q.ep || '', q.text || ''));
+    } else {
+      addMediaQuoteField();
+    }
+  } else {
+    document.getElementById('mediaModalTitle').innerHTML = '<span>📺</span> 새 작품 등록';
+    document.getElementById('mediaModalDeleteBtn')?.classList.add('hidden');
+
+    document.getElementById('mediaInputTitle').value = '';
+    document.getElementById('mediaLinkUrl').value = '';
+    document.getElementById('mediaCoverUrl').value = '';
+    previewMediaCoverFromUrl('');
+
+    document.getElementById('mediaInputCategory').value = '드라마';
+    document.getElementById('mediaInputPlatform').value = '넷플릭스';
+    document.getElementById('mediaInputStatus').value = 'wish';
+    document.getElementById('mediaInputRewatch').value = '1';
+    document.getElementById('mediaInputStartDate').value = currentDate;
+    document.getElementById('mediaInputEndDate').value = '';
+    document.getElementById('mediaInputSignal').value = 'none';
+    document.getElementById('mediaInputRating').value = '0';
+    document.getElementById('mediaInputWishMemo').value = '';
+    document.getElementById('mediaInputTags').value = '';
+    document.getElementById('mediaInputReview').value = '';
+    addMediaQuoteField();
+  }
+
+  modal.classList.remove('hidden');
+}
+
+function closeMediaDetailModal() {
+  document.getElementById('mediaDetailModal')?.classList.add('hidden');
+}
+
+function addMediaQuoteField(epVal = '', textVal = '') {
+  const container = document.getElementById('mediaQuotesContainer');
+  if (!container) return;
+  const row = document.createElement('div');
+  row.className = 'flex gap-1.5 items-center';
+  row.innerHTML = `
+    <input type="text" value="${epVal}" placeholder="3화" class="media-quote-ep w-14 bg-white border border-indigo-200 rounded-lg px-2 py-1 text-[11px] text-center">
+    <input type="text" value="${textVal.replace(/"/g, '&quot;')}" placeholder="기억에 남는 명대사..." class="media-quote-text flex-1 bg-white border border-indigo-200 rounded-lg px-2 py-1 text-[11px]">
+    <button type="button" onclick="this.parentElement.remove()" class="text-stone-300 hover:text-rose-500 text-xs px-1">✕</button>
+  `;
+  container.appendChild(row);
+}
+
+function saveMediaMaster() {
+  const title = document.getElementById('mediaInputTitle').value.trim();
+  if (!title) {
+    alert('작품명을 입력해주세요!');
+    return;
+  }
+
+  const quotes = [];
+  const epInputs = document.querySelectorAll('.media-quote-ep');
+  const textInputs = document.querySelectorAll('.media-quote-text');
+  for (let i = 0; i < epInputs.length; i++) {
+    const ep = epInputs[i].value.trim();
+    const text = textInputs[i].value.trim();
+    if (ep || text) quotes.push({ ep, text });
+  }
+
+  const linkUrl = document.getElementById('mediaLinkUrl').value.trim();
+  let cover = document.getElementById('mediaCoverUrl').value.trim();
+  if (!cover && linkUrl) cover = extractYoutubeThumbnail(linkUrl);
+
+  const editId = document.getElementById('mediaEditId').value;
+  const items = [...(window.mingleMediaList || [])];
+
+  const payload = {
+    title,
+    linkUrl,
+    cover,
+    category: document.getElementById('mediaInputCategory').value,
+    platform: document.getElementById('mediaInputPlatform').value,
+    status: document.getElementById('mediaInputStatus').value,
+    rewatch: document.getElementById('mediaInputRewatch').value,
+    startDate: document.getElementById('mediaInputStartDate').value,
+    endDate: document.getElementById('mediaInputEndDate').value,
+    signal: document.getElementById('mediaInputSignal').value,
+    rating: document.getElementById('mediaInputRating').value,
+    wishMemo: document.getElementById('mediaInputWishMemo').value.trim(),
+    tags: document.getElementById('mediaInputTags').value.trim(),
+    review: document.getElementById('mediaInputReview').value.trim(),
+    quotes
+  };
+
+  if (editId) {
+    const idx = items.findIndex(m => String(m.id) === String(editId));
+    if (idx !== -1) {
+      items[idx] = { ...items[idx], ...payload };
+    }
+  } else {
+    items.unshift({
+      id: 'media_' + Date.now(),
+      logs: [],
+      ...payload
+    });
+  }
+
+  saveMediaListToFirebase(items);
+  closeMediaDetailModal();
+}
+
+function deleteCurrentMedia() {
+  const editId = document.getElementById('mediaEditId').value;
+  if (!editId) return;
+  if (!confirm('이 작품을 콘텐츠보관함에서 삭제할까요?')) return;
+
+  const items = (window.mingleMediaList || []).filter(m => String(m.id) !== String(editId));
+  saveMediaListToFirebase(items);
+  closeMediaDetailModal();
+}
+
+function saveMediaListToFirebase(items) {
+  window.mingleMediaList = items;
+  renderMediaShelf();
+  refreshTodayLogTargetOptions();
+  if (db) {
+    db.collection('drawer_media').doc('master').set({ items }).catch(console.error);
+  }
+}
+
+// -------------------------------------------------------------------------
+// 7. 콘텐츠보관함: 감상 전용 모달 & 회차별 로그 (타임테이블/오늘/달력 동기화)
+// -------------------------------------------------------------------------
+function openMediaViewModal(id) {
+  const item = (window.mingleMediaList || []).find(m => String(m.id) === String(id));
+  if (!item) return;
+
+  let modalEl = document.getElementById('modalMediaViewOnly');
+  if (!modalEl) {
+    modalEl = document.createElement('div');
+    modalEl.id = 'modalMediaViewOnly';
+    document.body.appendChild(modalEl);
+  }
+
+  const statusBadges = {
+    wish: '<span class="bg-stone-100 text-stone-600 border border-stone-200 text-[10px] px-2 py-0.5 rounded font-bold">👀 보고싶음</span>',
+    watching: '<span class="bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] px-2 py-0.5 rounded font-bold">▶️ 보는 중</span>',
+    completed: '<span class="bg-amber-50 text-amber-900 border border-amber-200 text-[10px] px-2 py-0.5 rounded font-bold">🏆 완주</span>',
+    stopped: '<span class="bg-rose-50 text-rose-800 border border-rose-200 text-[10px] px-2 py-0.5 rounded font-bold">⏸️ 보류·하차</span>'
+  };
+  const signalMap = {
+    green: '<span class="bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] px-1.5 py-0.5 rounded font-bold">🟢 강추</span>',
+    yellow: '<span class="bg-amber-50 text-amber-800 border border-amber-200 text-[10px] px-1.5 py-0.5 rounded font-bold">🟡 무난</span>',
+    red: '<span class="bg-rose-50 text-rose-800 border border-rose-200 text-[10px] px-1.5 py-0.5 rounded font-bold">🔴 비추</span>',
+    none: ''
+  };
+
+  const logs = item.logs || [];
+  const logsHtml = logs.length > 0 ? logs.map((l, idx) => `
+    <div class="p-2.5 bg-white rounded-xl border border-indigo-100/80 space-y-1">
+      <div class="flex items-center justify-between text-[10px]">
+        <div class="flex items-center gap-1.5">
+          <span class="font-mono text-stone-400">${l.date}</span>
+          <span class="font-bold text-indigo-800 bg-indigo-50 px-1.5 py-0.2 rounded">${l.episode}</span>
+          ${l.timeRange ? `<span class="text-stone-400 font-mono">⏱️ ${l.timeRange}</span>` : ''}
+        </div>
+        <button type="button" onclick="deleteMediaEpisodeLog('${item.id}', ${idx})" class="text-stone-300 hover:text-rose-500 text-xs">✕</button>
+      </div>
+      ${l.note ? `<p class="text-[11px] text-stone-700 leading-relaxed whitespace-pre-wrap">${l.note}</p>` : ''}
+    </div>
+  `).join('') : '<p class="text-[11px] text-stone-400 py-2 text-center">아직 기록된 회차별 감상이 없어요 🎬</p>';
+
+  const quotesHtml = (item.quotes && item.quotes.length > 0) ? item.quotes.map(q => `
+    <div class="flex gap-2 items-start mb-2">
+      ${q.ep ? `<span class="shrink-0 text-[9px] font-bold text-indigo-700 bg-indigo-100/60 border border-indigo-200 px-1.5 py-0.5 rounded mt-0.5">${q.ep}</span>` : ''}
+      <p class="text-[11px] text-stone-700 leading-relaxed break-words">${q.text}</p>
+    </div>
+  `).join('') : '';
+
+  const ratingVal = parseFloat(item.rating) || 0;
+
+  modalEl.className = 'fixed inset-0 z-[80] bg-black/40 backdrop-blur-xs flex items-center justify-center p-4';
+  modalEl.innerHTML = `
+    <div class="bg-white rounded-2xl p-5 max-w-sm w-full shadow-xl max-h-[88vh] overflow-y-auto no-scrollbar flex flex-col relative space-y-3.5">
+      <!-- 상단 버튼 -->
+      <div class="absolute top-4 right-4 flex gap-1.5">
+        <button type="button" onclick="openMediaEditFromView('${item.id}')" class="bg-stone-100 hover:bg-stone-200 text-stone-600 px-2 py-1.5 rounded-lg text-[10px] font-bold transition">✏️ 수정</button>
+        <button type="button" onclick="document.getElementById('modalMediaViewOnly').classList.add('hidden')" class="bg-stone-100 hover:bg-rose-100 hover:text-rose-500 text-stone-500 px-2 py-1.5 rounded-lg text-[10px] font-bold transition">✕ 닫기</button>
+      </div>
+
+      <!-- 작품 헤더 -->
+      <div class="flex gap-3.5 items-start pt-8 pb-3 border-b border-stone-100">
+        <div class="w-20 h-28 rounded-lg border border-stone-200 shadow-sm shrink-0 overflow-hidden bg-stone-100 flex items-center justify-center">
+          ${item.cover ? `<img src="${item.cover}" class="w-full h-full object-cover">` : `<span class="text-2xl">🎬</span>`}
+        </div>
+        <div class="flex-1 space-y-1.5 min-w-0">
+          <div class="flex flex-wrap gap-1">
+            ${statusBadges[item.status] || ''}
+            ${signalMap[item.signal] || ''}
+          </div>
+          <h4 class="font-bold text-sm text-stone-800 leading-snug break-words">${item.title}</h4>
+          <div class="flex items-center gap-1 flex-wrap text-[10px] text-stone-500">
+            <span class="bg-stone-100 px-1.5 py-0.5 rounded font-medium">${item.category}</span>
+            <span class="bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded font-bold">${item.platform}</span>
+            ${parseInt(item.rewatch, 10) >= 2 ? `<span class="bg-purple-50 text-purple-700 px-1.5 py-0.5 rounded font-bold">🔁${item.rewatch}회차</span>` : ''}
+          </div>
+          ${ratingVal > 0 ? `<div class="text-[11px] text-amber-500 font-bold">${getRatingStars(ratingVal)} <span class="text-stone-400">${ratingVal.toFixed(1)}</span></div>` : ''}
+          ${item.linkUrl ? `<a href="${item.linkUrl}" target="_blank" rel="noopener noreferrer" class="inline-block text-[10px] bg-stone-800 text-white px-2.5 py-1 rounded-lg font-bold mt-1 hover:bg-stone-900">🔗 보러가기 ↗</a>` : ''}
+        </div>
+      </div>
+
+      <!-- 위시 메모 / 태그 / 전체 평 -->
+      ${item.wishMemo || item.tags || item.review ? `
+        <div class="bg-stone-50 border border-stone-100 p-3 rounded-xl space-y-1.5 text-xs">
+          ${item.wishMemo ? `<p class="text-[11px] text-stone-600 font-medium">💡 ${item.wishMemo}</p>` : ''}
+          ${item.tags ? `<p class="text-[10px] text-indigo-600 font-bold">${item.tags}</p>` : ''}
+          ${item.review ? `<p class="text-[11px] text-stone-700 leading-relaxed whitespace-pre-wrap pt-1 border-t border-stone-200/60">${item.review}</p>` : ''}
+        </div>
+      ` : ''}
+
+      <!-- ✍️ 회차별 감상 로그 빠른 추가 -->
+      <div class="bg-indigo-50/50 border border-indigo-100 p-3 rounded-xl space-y-2 text-xs">
+        <h4 class="text-[11px] font-bold text-indigo-950 flex items-center justify-between">
+          <span>🎬 회차별 감상 기록 남기기</span>
+          <span class="text-[9px] text-indigo-600 font-normal">오늘·달력·타임테이블 자동 연동</span>
+        </h4>
+        <div class="grid grid-cols-2 gap-1.5">
+          <input type="date" id="mediaLogDate" value="${currentDate}" class="bg-white border border-indigo-200/80 rounded-lg px-2 py-1 text-[11px]">
+          <input type="text" id="mediaLogEpisode" placeholder="회차/분량 (예: 3화)" class="bg-white border border-indigo-200/80 rounded-lg px-2 py-1 text-[11px]">
+        </div>
+        <div class="flex items-center gap-1.5 text-[10px] text-stone-500">
+          <span>⏱️ 시청시간(선택):</span>
+          <input type="text" id="mediaLogStartTime" maxlength="5" placeholder="21:00" onkeyup="formatSmartTimeInput(this)" class="w-12 bg-white border border-indigo-200/80 rounded-lg px-1 py-1 text-center font-mono text-[11px]">
+          <span>~</span>
+          <input type="text" id="mediaLogEndTime" maxlength="5" placeholder="22:00" onkeyup="formatSmartTimeInput(this)" class="w-12 bg-white border border-indigo-200/80 rounded-lg px-1 py-1 text-center font-mono text-[11px]">
+        </div>
+        <textarea id="mediaLogNote" rows="2" placeholder="이번 회차 감상 메모..." class="w-full bg-white border border-indigo-200/80 rounded-lg p-2 text-[11px] resize-none focus:outline-none"></textarea>
+        <button type="button" onclick="addMediaEpisodeLog('${item.id}')" class="w-full py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px] rounded-lg shadow-2xs transition">
+          + 감상 로그 저장하기
+        </button>
+      </div>
+
+      <!-- 회차별 로그 타임라인 -->
+      <div class="space-y-1.5">
+        <h4 class="text-[11px] font-bold text-stone-600">📜 감상 타임라인 (${logs.length}건)</h4>
+        <div class="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">${logsHtml}</div>
+      </div>
+
+      <!-- 명대사 수집 -->
+      ${quotesHtml ? `
+        <div class="bg-amber-50/50 border border-amber-100 p-3 rounded-xl">
+          <h4 class="text-[11px] font-bold text-amber-900 mb-2">✍️ 수집한 명대사</h4>
+          ${quotesHtml}
+        </div>
+      ` : ''}
+    </div>
+  `;
+  modalEl.classList.remove('hidden');
+}
+
+function openMediaEditFromView(id) {
+  document.getElementById('modalMediaViewOnly')?.classList.add('hidden');
+  openMediaModal(id);
+}
+
+async function addMediaEpisodeLog(mediaId) {
+  const items = [...(window.mingleMediaList || [])];
+  const idx = items.findIndex(m => String(m.id) === String(mediaId));
+  if (idx === -1) return;
+
+  const logDate = document.getElementById('mediaLogDate').value || currentDate;
+  const episode = document.getElementById('mediaLogEpisode').value.trim();
+  const startTime = document.getElementById('mediaLogStartTime').value.trim();
+  const endTime = document.getElementById('mediaLogEndTime').value.trim();
+  const note = document.getElementById('mediaLogNote').value.trim();
+
+  if (!episode && !note) {
+    alert('회차(또는 분량)나 감상 메모를 입력해주세요!');
+    return;
+  }
+
+  const timeRange = (startTime && endTime) ? `${startTime}~${endTime}` : '';
+  const logId = 'log_' + Date.now();
+  const newLog = {
+    id: logId,
+    date: logDate,
+    episode: episode || '감상',
+    timeRange,
+    note
+  };
+
+  if (!Array.isArray(items[idx].logs)) items[idx].logs = [];
+  items[idx].logs.unshift(newLog);
+  if (items[idx].status === 'wish') items[idx].status = 'watching';
+
+  saveMediaListToFirebase(items);
+
+  // 오늘 위젯 & 달력 & 타임테이블 통합 동기화
+  await syncActivityAcrossApp({
+    logId,
+    date: logDate,
+    category: 'media',
+    itemId: items[idx].id,
+    title: items[idx].title,
+    amount: episode || '감상',
+    note,
+    startTime,
+    endTime
+  });
+
+  openMediaViewModal(mediaId);
+}
+
+function deleteMediaEpisodeLog(mediaId, logIdx) {
+  if (!confirm('이 감상 기록을 삭제할까요?')) return;
+  const items = [...(window.mingleMediaList || [])];
+  const idx = items.findIndex(m => String(m.id) === String(mediaId));
+  if (idx === -1 || !Array.isArray(items[idx].logs)) return;
+
+  const removed = items[idx].logs.splice(logIdx, 1)[0];
+  saveMediaListToFirebase(items);
+
+  if (removed && removed.id && removed.date) {
+    removeActivityLogFromFirebase(removed.date, removed.id);
+  }
+  openMediaViewModal(mediaId);
+}
+
+// -------------------------------------------------------------------------
+// 8. 오늘 페이지 통합 위젯 (독서 · 뜨개 · 콘텐츠) & 서랍/달력/타임테이블 동기화
+// -------------------------------------------------------------------------
+function setTodayLogCategory(cat) {
+  todayLogCategory = cat;
+  ['book', 'knit', 'media'].forEach(c => {
+    const btn = document.getElementById(`todayLogTab_${c}`);
+    if (!btn) return;
+    if (c === cat) {
+      const colorMap = { book: 'text-emerald-800', knit: 'text-rose-800', media: 'text-indigo-800' };
+      btn.className = `py-1.5 rounded-lg bg-white ${colorMap[c]} shadow-2xs transition`;
+    } else {
+      btn.className = 'py-1.5 rounded-lg text-stone-500 hover:text-stone-700 transition';
+    }
+  });
+
+  const amtInput = document.getElementById('todayLogAmountInput');
+  if (amtInput) {
+    if (cat === 'book') amtInput.placeholder = '분량 (예: p.12~45)';
+    else if (cat === 'knit') amtInput.placeholder = '진행량 (예: 소매 10단)';
+    else amtInput.placeholder = '회차/분량 (예: 3화 시청)';
+  }
+
+  refreshTodayLogTargetOptions();
+}
+
+function refreshTodayLogTargetOptions() {
+  const select = document.getElementById('todayLogTargetSelect');
+  if (!select) return;
+
+  let optionsHtml = '<option value="__custom__">✏️ 작품/책 직접 입력...</option>';
+
+  if (todayLogCategory === 'book') {
+    const books = window.mingleBooksCache || [];
+    const sorted = [...books].sort((a, b) => (a.status === 'reading' ? -1 : 1));
+    sorted.forEach(b => {
+      optionsHtml += `<option value="${b.id}">📖 ${b.title}</option>`;
+    });
+  } else if (todayLogCategory === 'knit') {
+    const knits = window.mingleKnitsCache || [];
+    const sorted = [...knits].sort((a, b) => ((a.status || '').includes('뜨는 중') ? -1 : 1));
+    sorted.forEach(k => {
+      optionsHtml += `<option value="${k.id}">🧶 ${k.title}</option>`;
+    });
+  } else if (todayLogCategory === 'media') {
+    const medias = window.mingleMediaList || [];
+    const sorted = [...medias].sort((a, b) => (a.status === 'watching' ? -1 : 1));
+    sorted.forEach(m => {
+      optionsHtml += `<option value="${m.id}">📺 ${m.title}</option>`;
+    });
+  }
+
+  select.innerHTML = optionsHtml;
+  onTodayLogTargetChange(select.value);
+}
+
+function onTodayLogTargetChange(val) {
+  const customInput = document.getElementById('todayLogCustomTitle');
+  if (!customInput) return;
+  if (val === '__custom__' || !val) {
+    customInput.classList.remove('hidden');
+  } else {
+    customInput.classList.add('hidden');
+  }
+}
+
+async function saveTodayActivityLog() {
+  const select = document.getElementById('todayLogTargetSelect');
+  const customTitleEl = document.getElementById('todayLogCustomTitle');
+  const amountEl = document.getElementById('todayLogAmountInput');
+  const memoEl = document.getElementById('todayLogMemoInput');
+  const startEl = document.getElementById('todayLogStartTime');
+  const endEl = document.getElementById('todayLogEndTime');
+
+  const selectedId = select ? select.value : '__custom__';
+  let title = '';
+  let itemId = selectedId !== '__custom__' ? selectedId : '';
+
+  if (selectedId === '__custom__') {
+    title = customTitleEl ? customTitleEl.value.trim() : '';
+  } else {
+    if (todayLogCategory === 'book') {
+      const b = (window.mingleBooksCache || []).find(x => String(x.id) === String(selectedId));
+      title = b ? b.title : '';
+    } else if (todayLogCategory === 'knit') {
+      const k = (window.mingleKnitsCache || []).find(x => String(x.id) === String(selectedId));
+      title = k ? k.title : '';
+    } else if (todayLogCategory === 'media') {
+      const m = (window.mingleMediaList || []).find(x => String(x.id) === String(selectedId));
+      title = m ? m.title : '';
+    }
+  }
+
+  const amount = amountEl ? amountEl.value.trim() : '';
+  const note = memoEl ? memoEl.value.trim() : '';
+  const startTime = startEl ? startEl.value.trim() : '';
+  const endTime = endEl ? endEl.value.trim() : '';
+
+  if (!title) {
+    alert('작품명이나 책 제목을 선택 또는 입력해주세요!');
+    return;
+  }
+  if (!amount && !note) {
+    alert('오늘 진행한 분량이나 짧은 메모를 입력해주세요!');
+    return;
+  }
+
+  const logId = 'log_' + Date.now();
+  const timeRange = (startTime && endTime) ? `${startTime}~${endTime}` : '';
+
+  // 1) 서랍 원본 아이템에도 히스토리/로그 함께 저장!
+  if (itemId && db) {
+    if (todayLogCategory === 'book') {
+      const books = [...(window.mingleBooksCache || [])];
+      const bIdx = books.findIndex(b => String(b.id) === String(itemId));
+      if (bIdx !== -1) {
+        if (!Array.isArray(books[bIdx].history)) books[bIdx].history = [];
+        books[bIdx].history.unshift({ id: logId, date: currentDate, amount, note });
+        saveBooksMaster(books);
+      }
+    } else if (todayLogCategory === 'knit') {
+      const knits = [...(window.mingleKnitsCache || [])];
+      const kIdx = knits.findIndex(k => String(k.id) === String(itemId));
+      if (kIdx !== -1) {
+        const prevMemo = knits[kIdx].memo || '';
+        const newLine = `[${currentDate}] ${amount}${note ? ' - ' + note : ''}`;
+        const updatedMemo = prevMemo ? `${newLine}\n${prevMemo}` : newLine;
+        db.collection('knitting_showroom').doc(String(itemId)).set({ memo: updatedMemo }, { merge: true }).catch(console.error);
+      }
+    } else if (todayLogCategory === 'media') {
+      const medias = [...(window.mingleMediaList || [])];
+      const mIdx = medias.findIndex(m => String(m.id) === String(itemId));
+      if (mIdx !== -1) {
+        if (!Array.isArray(medias[mIdx].logs)) medias[mIdx].logs = [];
+        medias[mIdx].logs.unshift({ id: logId, date: currentDate, episode: amount || '감상', timeRange, note });
+        if (medias[mIdx].status === 'wish') medias[mIdx].status = 'watching';
+        saveMediaListToFirebase(medias);
+      }
+    }
+  }
+
+  // 2) 오늘 활동 로그 + 달력 스탬프 + 타임테이블 동기화
+  await syncActivityAcrossApp({
+    logId,
+    date: currentDate,
+    category: todayLogCategory,
+    itemId,
+    title,
+    amount,
+    note,
+    startTime,
+    endTime
+  });
+
+  if (customTitleEl) customTitleEl.value = '';
+  if (amountEl) amountEl.value = '';
+  if (memoEl) memoEl.value = '';
+  if (startEl) startEl.value = '';
+  if (endEl) endEl.value = '';
+}
+
+async function syncActivityAcrossApp({ logId, date, category, itemId, title, amount, note, startTime, endTime }) {
+  if (!db) return;
+  const timeRange = (startTime && endTime) ? `${startTime}~${endTime}` : '';
+
+  // A. Firebase activity_logs/{date} 저장
+  const logDocRef = db.collection('activity_logs').doc(date);
+  const logSnap = await logDocRef.get();
+  const existingLogs = logSnap.exists ? (logSnap.data().logs || []) : [];
+  existingLogs.unshift({
+    id: logId,
+    date,
+    category,
+    itemId: itemId || '',
+    title,
+    amount,
+    note,
+    timeRange
+  });
+  await logDocRef.set({ logs: existingLogs }, { merge: true });
+
+  // B. Firebase diary_days/{date} 달력 스탬프 플래그 & 타임테이블 블록 반영
+  const dayDocRef = db.collection('diary_days').doc(date);
+  const daySnap = await dayDocRef.get();
+  const dayData = daySnap.exists ? (daySnap.data() || {}) : {};
+  const timetable = dayData.timetable || {};
+
+  if (startTime && endTime && startTime.includes(':') && endTime.includes(':')) {
+    const [sh, sm] = startTime.split(':').map(Number);
+    const [eh, em] = endTime.split(':').map(Number);
+    const startTotal = sh * 60 + sm;
+    const endTotal = eh * 60 + em;
+    const blockLabel = `${title}${amount ? ` (${amount})` : ''}`;
+
+    if (endTotal > startTotal) {
+      for (let m = startTotal; m < endTotal; m += 10) {
+        const h = Math.floor(m / 60);
+        const b = Math.floor((m % 60) / 10);
+        if (h >= 7 && h <= 24) {
+          const hStr = String(h).padStart(2, '0');
+          timetable[`${hStr}_${b}`] = { text: blockLabel, category: 'hobby' };
+          if (date === currentDate && typeof setBlockData === 'function') {
+            setBlockData(hStr, b, blockLabel, 'hobby');
+          }
+        }
+      }
+    }
+  }
+
+  const stampFlags = {};
+  if (category === 'book') stampFlags.hasBookLog = true;
+  if (category === 'knit') stampFlags.hasKnitLog = true;
+  if (category === 'media') stampFlags.hasMediaLog = true;
+
+  await dayDocRef.set({
+    ...stampFlags,
+    timetable
+  }, { merge: true });
+
+  if (date === currentDate && typeof timetableViewMode !== 'undefined' && timetableViewMode === 'timeline' && typeof renderVerticalTimeline === 'function') {
+    renderVerticalTimeline();
+  }
+}
+
+async function removeActivityLogFromFirebase(dateStr, logId) {
+  if (!db) return;
+  const logDocRef = db.collection('activity_logs').doc(dateStr);
+  const snap = await logDocRef.get();
+  if (!snap.exists) return;
+  const logs = (snap.data().logs || []).filter(l => String(l.id) !== String(logId));
+  await logDocRef.set({ logs }, { merge: true });
+
+  const hasBook = logs.some(l => l.category === 'book');
+  const hasKnit = logs.some(l => l.category === 'knit');
+  const hasMedia = logs.some(l => l.category === 'media');
+
+  await db.collection('diary_days').doc(dateStr).set({
+    hasBookLog: hasBook,
+    hasKnitLog: hasKnit,
+    hasMediaLog: hasMedia
+  }, { merge: true });
+}
+
+function renderTodayActivityLogs() {
+  const container = document.getElementById('todayActivityLogList');
+  if (!container) return;
+
+  const logs = window.mingleTodayLogs || [];
+  if (logs.length === 0) {
+    container.innerHTML = `<p class="text-[11px] text-stone-300 py-2 text-center">오늘 남긴 독서·뜨개·감상 기록이 없어요 ✨</p>`;
+    return;
+  }
+
+  const catMeta = {
+    book: { icon: '📖', badge: 'bg-emerald-50 text-emerald-800 border-emerald-200' },
+    knit: { icon: '🧶', badge: 'bg-rose-50 text-rose-800 border-rose-200' },
+    media: { icon: '📺', badge: 'bg-indigo-50 text-indigo-800 border-indigo-200' }
+  };
+
+  container.innerHTML = logs.map(l => {
+    const meta = catMeta[l.category] || catMeta.book;
+    return `
+      <div class="p-2 rounded-xl bg-stone-50 border border-stone-100 flex items-center justify-between text-xs">
+        <div class="min-w-0 flex-1 pr-2">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span>${meta.icon}</span>
+            <span class="font-bold text-stone-800 truncate">${l.title}</span>
+            ${l.amount ? `<span class="text-[10px] px-1.5 py-0.2 rounded border font-bold ${meta.badge}">${l.amount}</span>` : ''}
+            ${l.timeRange ? `<span class="text-[9px] text-stone-400 font-mono">⏱️${l.timeRange}</span>` : ''}
+          </div>
+          ${l.note ? `<p class="text-[10px] text-stone-500 mt-0.5 truncate">${l.note}</p>` : ''}
+        </div>
+        <button type="button" onclick="removeActivityLogFromFirebase('${currentDate}', '${l.id}')" class="text-stone-300 hover:text-rose-500 text-xs px-1 shrink-0">✕</button>
+      </div>
+    `;
+  }).join('');
+}
+
+// -------------------------------------------------------------------------
+// 9. 달력 타일 스탬프 확장 (📖 독서 · 🧶 뜨개 · 🎬 콘텐츠 통합 표시)
+// -------------------------------------------------------------------------
+const _origRenderCalendarMedia = typeof renderCalendar === 'function' ? renderCalendar : null;
+renderCalendar = function() {
+  if (_origRenderCalendarMedia) _origRenderCalendarMedia();
+
+  const grid = document.getElementById('calendarGrid');
+  if (!grid) return;
+
+  const cells = grid.querySelectorAll('div[onclick^="selectDateFromCal"]');
+  cells.forEach(cell => {
+    const onclickAttr = cell.getAttribute('onclick') || '';
+    const match = onclickAttr.match(/selectDateFromCal\('([^']+)'\)/);
+    if (!match) return;
+    const dateKey = match[1];
+    const rec = window.mingleCalDaysCache[dateKey];
+    if (!rec) return;
+
+    const bottomBar = cell.querySelector('div:last-child span:first-child');
+    if (!bottomBar) return;
+
+    let icons = bottomBar.innerHTML || '';
+    if (rec.hasKnitLog && !icons.includes('🧶')) icons += '🧶';
+    if (rec.hasBookLog && !icons.includes('📖')) icons += '📖';
+    if (rec.hasMediaLog && !icons.includes('🎬')) icons += '🎬';
+    bottomBar.innerHTML = icons;
+  });
+};
