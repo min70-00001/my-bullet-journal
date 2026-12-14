@@ -290,77 +290,56 @@
         <div id="dayHabitCheckList" class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs"></div>
       </div>
 
-      <!-- 오늘의 뜨개 & 독서 (시간 소급 & 수동 입력) -->
-      <div class="grid grid-cols-2 gap-3">
-        <!-- 뜨개 위젯 -->
-        <div class="bg-white border border-stone-200 rounded-2xl p-3 shadow-xs flex flex-col justify-between space-y-2">
+      <!-- ✨ 오늘의 독서 · 뜨개 · 감상 통합 기록 위젯 (서랍 & 달력 양방향 연동) -->
+      <div class="bg-white border border-stone-200 rounded-2xl p-4 shadow-xs space-y-3">
+        <div class="flex items-center justify-between border-b border-stone-100 pb-2">
           <div>
-            <div class="flex items-center justify-between mb-1">
-              <span class="text-xs font-bold text-rose-700 flex items-center gap-1">🧶 오늘의 뜨개</span>
-              <button onclick="switchTab('hobby', 'knit')" title="쇼룸 바로가기" class="text-[10px] text-stone-400 hover:text-stone-700 font-bold"> ↗</button>
-            </div>
-            <div class="space-y-1 mb-1.5">
-              <select id="knitProjectSelect" onchange="onSelectKnitProjectFromWidget(this.value)" class="w-full bg-white border border-rose-200/80 rounded-lg px-2 py-1 text-xs text-stone-700 focus:outline-none">
-                <option value="">🧶  작품 불러오기...</option>
-              </select>
-              <input type="text" id="knitCurrentProject" placeholder="진행 중 작품명..." onchange="saveDayData()" class="w-full bg-white border border-stone-200 rounded-lg p-1.5 text-xs">
-            </div>
-            <div class="flex items-center justify-between bg-rose-50/50 p-1.5 rounded-xl border border-rose-100">
-              <button onclick="updateKnitRow(-1)" class="w-6 h-6 rounded-lg bg-white border border-rose-200 font-bold text-rose-800 text-xs">-</button>
-              <div class="text-center">
-                <span class="text-xs font-bold text-stone-800" id="knitRowCount">0</span>
-                <span class="text-[10px] text-stone-400">단</span>
-              </div>
-              <button onclick="updateKnitRow(1)" class="w-6 h-6 rounded-lg bg-white border border-rose-200 font-bold text-rose-800 text-xs">+</button>
-              <button onclick="resetKnitRow()" title="0단으로 리셋" class="text-[10px] text-stone-400 hover:text-rose-600 font-bold px-1">↺</button>
-            </div>
-            <input type="text" id="knitSectionTip" placeholder="구간 메모 (코줄임 등)" onchange="saveDayData()" class="w-full bg-transparent border-b border-stone-200 py-0.5 text-[10px] text-stone-500 focus:outline-none mt-1">
+            <h3 class="text-xs font-bold text-stone-800 flex items-center gap-1.5">
+              <span>✨</span> 오늘의 취미 · 감상 기록
+            </h3>
+            <p class="text-[10px] text-stone-400 mt-0.5">기록하면 서랍과 달력·타임테이블에 자동 연동돼요</p>
           </div>
-          <!-- 퀵 추가 & 시간 직접 입력 -->
-          <div class="space-y-1 pt-1">
-            <div class="grid grid-cols-2 gap-1">
-              <button id="knitTimerBtn" onclick="toggleKnitTimer()" class="text-[10px] bg-rose-500 hover:bg-rose-600 text-white font-bold py-1.5 rounded-lg shadow-2xs">
-                시작 ▶
-              </button>
-              <button onclick="openManualTimeModal('뜨개', 'hobby')" class="text-[10px] bg-rose-50 hover:bg-rose-100 text-rose-800 font-semibold py-1.5 rounded-lg border border-rose-200">
-                직접입력
-              </button>
-            </div>
-            <div class="grid grid-cols-3 gap-0.5 text-[9px] font-mono">
-              <button onclick="quickAddMinutes('뜨개', 'hobby', 10)" class="py-0.5 rounded bg-rose-50 text-rose-700 hover:bg-rose-100">+10분</button>
-              <button onclick="quickAddMinutes('뜨개', 'hobby', 20)" class="py-0.5 rounded bg-rose-50 text-rose-700 hover:bg-rose-100">+20분</button>
-              <button onclick="quickAddMinutes('뜨개', 'hobby', 30)" class="py-0.5 rounded bg-rose-50 text-rose-700 hover:bg-rose-100">+30분</button>
-            </div>
+          <div class="flex gap-1 text-[10px]">
+            <button type="button" onclick="switchTab('drawer'); enterDrawerSub('book')" class="text-emerald-700 bg-emerald-50 hover:bg-emerald-100 px-2 py-0.5 rounded-lg font-bold">책장 ↗</button>
+            <button type="button" onclick="switchTab('drawer'); enterDrawerSub('knit')" class="text-rose-700 bg-rose-50 hover:bg-rose-100 px-2 py-0.5 rounded-lg font-bold">뜨개 ↗</button>
+            <button type="button" onclick="switchTab('drawer'); enterDrawerSub('media')" class="text-indigo-700 bg-indigo-50 hover:bg-indigo-100 px-2 py-0.5 rounded-lg font-bold">보관함 ↗</button>
           </div>
         </div>
 
-        <!-- 독서 위젯 -->
-        <div class="bg-white border border-stone-200 rounded-2xl p-3 shadow-xs flex flex-col justify-between space-y-2">
-          <div>
-            <div class="flex items-center justify-between mb-1">
-              <span class="text-xs font-bold text-emerald-800 flex items-center gap-1">📚 오늘의 독서</span>
-              <button onclick="switchTab('hobby', 'book')" title="책장 바로가기" class="text-[10px] text-stone-400 hover:text-stone-700 font-bold">책장 ↗</button>
-            </div>
-            <input type="text" id="bookCurrentTitle" placeholder="읽고 있는 책 제목..." onchange="saveDayData()" class="w-full bg-stone-50 border border-stone-100 rounded px-1.5 py-1 text-xs mb-1.5">
-            <input type="text" id="bookTodayPages" placeholder="오늘 읽은 페이지 (p.12~45)" onchange="saveDayData()" class="w-full bg-stone-50 border border-stone-100 rounded px-1.5 py-1 text-xs">
+        <!-- 카테고리 선택 탭 -->
+        <div class="grid grid-cols-3 gap-1.5 bg-stone-100 p-1 rounded-xl text-[11px] font-bold">
+          <button type="button" id="todayLogTab_book" onclick="setTodayLogCategory('book')" class="py-1.5 rounded-lg bg-white text-emerald-800 shadow-2xs transition">📚 독서</button>
+          <button type="button" id="todayLogTab_knit" onclick="setTodayLogCategory('knit')" class="py-1.5 rounded-lg text-stone-500 hover:text-stone-700 transition">🧶 뜨개</button>
+          <button type="button" id="todayLogTab_media" onclick="setTodayLogCategory('media')" class="py-1.5 rounded-lg text-stone-500 hover:text-stone-700 transition">📺 콘텐츠</button>
+        </div>
+
+        <!-- 입력 폼 -->
+        <div class="space-y-2 bg-stone-50/80 p-2.5 rounded-xl border border-stone-200/70 text-xs">
+          <div class="flex gap-1.5">
+            <select id="todayLogTargetSelect" onchange="onTodayLogTargetChange(this.value)" class="flex-1 min-w-0 bg-white border border-stone-200 rounded-xl px-2.5 py-1.5 text-xs text-stone-700 font-semibold focus:outline-none focus:border-amber-400">
+              <option value="__custom__">✏️ 작품/책 직접 입력...</option>
+            </select>
           </div>
-          <!-- 퀵 추가 & 시간 직접 입력 -->
-          <div class="space-y-1 pt-1">
-            <div class="grid grid-cols-2 gap-1">
-              <button id="bookTimerBtn" onclick="toggleBookTimer()" class="text-[10px] bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-1.5 rounded-lg shadow-2xs">
-                시작 ▶
-              </button>
-              <button onclick="openManualTimeModal('독서', 'hobby')" class="text-[10px] bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold py-1.5 rounded-lg border border-emerald-200">
-                직접입력
-              </button>
+          <input type="text" id="todayLogCustomTitle" placeholder="작품명 또는 책 제목 입력..." class="w-full bg-white border border-stone-200 rounded-xl px-2.5 py-1.5 text-xs focus:outline-none focus:border-amber-400">
+          
+          <div class="grid grid-cols-2 gap-1.5">
+            <input type="text" id="todayLogAmountInput" placeholder="분량 (예: p.12~45)" class="bg-white border border-stone-200 rounded-xl px-2.5 py-1.5 text-xs focus:outline-none focus:border-amber-400">
+            <input type="text" id="todayLogMemoInput" placeholder="짧은 메모 (선택)" class="bg-white border border-stone-200 rounded-xl px-2.5 py-1.5 text-xs focus:outline-none focus:border-amber-400">
+          </div>
+
+          <div class="flex items-center justify-between gap-1.5 pt-0.5">
+            <div class="flex items-center gap-1 text-[10px] text-stone-500">
+              <span>⏱️ 시간(선택):</span>
+              <input type="text" id="todayLogStartTime" maxlength="5" placeholder="20:00" onkeyup="formatSmartTimeInput(this)" class="w-12 bg-white border border-stone-200 rounded-lg px-1 py-1 text-center font-mono text-[11px] focus:outline-none">
+              <span>~</span>
+              <input type="text" id="todayLogEndTime" maxlength="5" placeholder="21:00" onkeyup="formatSmartTimeInput(this)" class="w-12 bg-white border border-stone-200 rounded-lg px-1 py-1 text-center font-mono text-[11px] focus:outline-none">
             </div>
-            <div class="grid grid-cols-3 gap-0.5 text-[9px] font-mono">
-              <button onclick="quickAddMinutes('독서', 'hobby', 10)" class="py-0.5 rounded bg-emerald-50 text-emerald-700 hover:bg-emerald-100">+10분</button>
-              <button onclick="quickAddMinutes('독서', 'hobby', 20)" class="py-0.5 rounded bg-emerald-50 text-emerald-700 hover:bg-emerald-100">+20분</button>
-              <button onclick="quickAddMinutes('독서', 'hobby', 30)" class="py-0.5 rounded bg-emerald-50 text-emerald-700 hover:bg-emerald-100">+30분</button>
-            </div>
+            <button type="button" onclick="saveTodayActivityLog()" class="bg-stone-800 hover:bg-stone-900 text-white font-bold text-xs px-3.5 py-1.5 rounded-xl transition shrink-0 shadow-2xs">기록 추가</button>
           </div>
         </div>
+
+        <!-- 오늘 기록된 활동 리스트 -->
+        <div id="todayActivityLogList" class="space-y-1.5"></div>
       </div>
 
       <!-- 데일리 TO-DO (메인에서 폼 제거하고 깔끔해짐!) -->
@@ -739,7 +718,7 @@
     <!-- 4. 서랍 페이지 (VIEW: DRAWER - 가계부 / 독서 / 뜨개 통합) -->
     <section id="view-drawer" class="hidden space-y-4">
       
-    <!-- 진짜 4단 감성 서랍장 로비 허브 (1열 수직 서랍장) -->
+    <!-- 진짜 감성 서랍장 로비 허브 (1열 수직 서랍장) -->
     <div id="drawerHubGrid" class="flex flex-col gap-2.5 mb-4 max-w-md mx-auto">
       <button onclick="enterDrawerSub('note')" class="p-3.5 bg-white border border-stone-200 rounded-2xl shadow-xs text-left hover:bg-stone-50 transition flex items-center justify-between group">
         <div class="flex items-center gap-3">
@@ -778,8 +757,19 @@
         <div class="flex items-center gap-3">
           <span class="text-2xl p-1.5 bg-stone-50 rounded-xl">🧶</span>
           <div>
-            <div class="font-bold text-stone-800 text-sm">뜨개 </div>
+            <div class="font-bold text-stone-800 text-sm">뜨개 쇼룸 </div>
             <div class="text-[11px] text-stone-400">뜨개 작품 & 프로젝트</div>
+          </div>
+        </div>
+        <span class="text-stone-300 group-hover:text-stone-500 transition text-sm pr-1">›</span>
+      </button>
+
+      <button onclick="enterDrawerSub('media')" class="p-3.5 bg-white border border-stone-200 rounded-2xl shadow-xs text-left hover:bg-stone-50 transition flex items-center justify-between group">
+        <div class="flex items-center gap-3">
+          <span class="text-2xl p-1.5 bg-stone-50 rounded-xl">📺</span>
+          <div>
+            <div class="font-bold text-stone-800 text-sm">콘텐츠보관함</div>
+            <div class="text-[11px] text-stone-400">영화·드라마 & 유튜브 감상록</div>
           </div>
         </div>
         <span class="text-stone-300 group-hover:text-stone-500 transition text-sm pr-1">›</span>
@@ -1006,6 +996,63 @@
 
       </div>
 
+        <!-- 📺 콘텐츠보관함 서브 모듈 (id: drawerMediaModule) -->
+      <div id="drawerMediaModule" class="hidden space-y-3">
+        <div class="bg-white border border-stone-200 rounded-2xl p-4 shadow-xs space-y-3">
+          <div class="flex items-center justify-between border-b border-stone-100 pb-2">
+            <div>
+              <h3 class="font-bold text-stone-800 text-xs flex items-center gap-1.5">
+                <span>📺</span> 콘텐츠보관함
+              </h3>
+              <p class="text-[10px] text-stone-400 mt-0.5">영화·드라마·애니 & 유튜브 회차별 감상록</p>
+            </div>
+            <button type="button" onclick="openMediaModal()" class="text-xs bg-indigo-50 hover:bg-indigo-100 text-indigo-800 px-2.5 py-1 rounded-lg font-bold border border-indigo-200 transition">
+              + 작품 등록
+            </button>
+          </div>
+
+          <!-- 📊 왓챠피디아 스타일 미니 취향 통계 -->
+          <div class="grid grid-cols-3 gap-2 bg-stone-50 p-2.5 rounded-xl border border-stone-100 text-center">
+            <div>
+              <span class="text-[9px] text-stone-400 block">올해 완주</span>
+              <span id="mediaStatCompletedYear" class="text-xs font-extrabold text-indigo-700 font-mono">0편</span>
+            </div>
+            <div class="border-x border-stone-200/70">
+              <span class="text-[9px] text-stone-400 block">이번 달 감상</span>
+              <span id="mediaStatLogsMonth" class="text-xs font-extrabold text-stone-800 font-mono">0회</span>
+            </div>
+            <div>
+              <span class="text-[9px] text-stone-400 block">평균 별점</span>
+              <span id="mediaStatAvgRating" class="text-xs font-extrabold text-amber-600 font-mono">⭐ 0.0</span>
+            </div>
+          </div>
+
+          <!-- 상태 탭 (5단) -->
+          <div class="flex gap-1 overflow-x-auto text-[11px] pb-0.5 hide-scrollbar" id="mediaStatusTabs">
+            <button type="button" onclick="filterMediaStatus('all')" data-status="all" class="media-status-btn px-2.5 py-1 rounded-full bg-stone-800 text-white font-bold whitespace-nowrap shrink-0">전체</button>
+            <button type="button" onclick="filterMediaStatus('wish')" data-status="wish" class="media-status-btn px-2.5 py-1 rounded-full bg-stone-100 text-stone-600 font-medium whitespace-nowrap shrink-0">👀 보고싶음</button>
+            <button type="button" onclick="filterMediaStatus('watching')" data-status="watching" class="media-status-btn px-2.5 py-1 rounded-full bg-stone-100 text-stone-600 font-medium whitespace-nowrap shrink-0">▶️ 보는 중</button>
+            <button type="button" onclick="filterMediaStatus('completed')" data-status="completed" class="media-status-btn px-2.5 py-1 rounded-full bg-stone-100 text-stone-600 font-medium whitespace-nowrap shrink-0">🏆 완주</button>
+            <button type="button" onclick="filterMediaStatus('stopped')" data-status="stopped" class="media-status-btn px-2.5 py-1 rounded-full bg-stone-100 text-stone-600 font-medium whitespace-nowrap shrink-0">⏸️ 보류·하차</button>
+          </div>
+
+          <!-- OTT 플랫폼 필터 칩 -->
+          <div class="flex gap-1 overflow-x-auto text-[10px] pb-1 hide-scrollbar" id="mediaPlatformTabs">
+            <button type="button" onclick="filterMediaPlatform('all')" data-platform="all" class="media-plat-btn px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-900 font-bold whitespace-nowrap shrink-0">전체 OTT</button>
+            <button type="button" onclick="filterMediaPlatform('넷플릭스')" data-platform="넷플릭스" class="media-plat-btn px-2 py-0.5 rounded-md bg-stone-50 text-stone-500 border border-stone-200 whitespace-nowrap shrink-0">넷플릭스</button>
+            <button type="button" onclick="filterMediaPlatform('웨이브')" data-platform="웨이브" class="media-plat-btn px-2 py-0.5 rounded-md bg-stone-50 text-stone-500 border border-stone-200 whitespace-nowrap shrink-0">웨이브</button>
+            <button type="button" onclick="filterMediaPlatform('디즈니+')" data-platform="디즈니+" class="media-plat-btn px-2 py-0.5 rounded-md bg-stone-50 text-stone-500 border border-stone-200 whitespace-nowrap shrink-0">디즈니+</button>
+            <button type="button" onclick="filterMediaPlatform('쿠팡플레이')" data-platform="쿠팡플레이" class="media-plat-btn px-2 py-0.5 rounded-md bg-stone-50 text-stone-500 border border-stone-200 whitespace-nowrap shrink-0">쿠팡플레이</button>
+            <button type="button" onclick="filterMediaPlatform('티빙')" data-platform="티빙" class="media-plat-btn px-2 py-0.5 rounded-md bg-stone-50 text-stone-500 border border-stone-200 whitespace-nowrap shrink-0">티빙</button>
+            <button type="button" onclick="filterMediaPlatform('유튜브')" data-platform="유튜브" class="media-plat-btn px-2 py-0.5 rounded-md bg-stone-50 text-stone-500 border border-stone-200 whitespace-nowrap shrink-0">유튜브</button>
+            <button type="button" onclick="filterMediaPlatform('극장')" data-platform="극장" class="media-plat-btn px-2 py-0.5 rounded-md bg-stone-50 text-stone-500 border border-stone-200 whitespace-nowrap shrink-0">극장</button>
+          </div>
+
+          <!-- 콘텐츠 목록 리스트 -->
+          <div id="mediaShelfList" class="space-y-2.5 max-h-[60vh] overflow-y-auto pr-1"></div>
+        </div>
+      </div>
+        
     </section>
 
   </main>
@@ -1386,7 +1433,9 @@
       <input type="hidden" id="bookEditId">
       <input type="hidden" id="bookCoverUrl">
 
-      <!-- 표지 미리보기 & 핵심 메타 -->
+      <input type="hidden" id="bookEditId">
+
+      <!-- 표지 미리보기 & 핵심 메타 (수정 모드에서도 표지 URL 상시 입력 가능!) -->
       <div class="flex gap-3 items-center p-2 rounded-xl bg-stone-50 border border-stone-100">
         <div id="bookPreviewBox" class="w-12 h-16 rounded-md border border-stone-200 shadow-2xs shrink-0 overflow-hidden bg-stone-100 flex flex-col items-center justify-center text-stone-400">
           <span id="bookPreviewIcon" class="text-lg">📖</span>
@@ -1396,6 +1445,7 @@
         <div class="flex-1 space-y-1 min-w-0">
           <input type="text" id="bookInputTitle" placeholder="도서명" class="w-full bg-white border border-stone-200 rounded-lg px-2 py-1 text-xs font-bold text-stone-800">
           <input type="text" id="bookInputAuthor" placeholder="저자 / 출판사" class="w-full bg-white border border-stone-200 rounded-lg px-2 py-0.5 text-[11px] text-stone-600">
+          <input type="url" id="bookCoverUrl" oninput="previewBookCoverFromUrl(this.value)" placeholder="🖼️ 표지 이미지 URL 붙여넣기..." class="w-full bg-white border border-stone-200 rounded-lg px-2 py-0.5 text-[10px] text-stone-500 focus:outline-none focus:border-emerald-400">
         </div>
       </div>
 
@@ -1980,6 +2030,165 @@
   </div>
 </div>
 
+<!-- 📺 콘텐츠보관함 등록/수정 모달 -->
+<div id="mediaDetailModal" class="hidden fixed inset-0 z-[75] bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+  <div class="bg-white rounded-2xl p-5 max-w-sm w-full space-y-3 shadow-xl max-h-[90vh] overflow-y-auto no-scrollbar">
+    <div class="flex items-center justify-between border-b border-stone-100 pb-2">
+      <h3 id="mediaModalTitle" class="text-xs font-bold text-stone-800 flex items-center gap-1.5">
+        <span>📺</span> 작품 등록 & 수정
+      </h3>
+      <button type="button" onclick="closeMediaDetailModal()" class="text-stone-400 hover:text-stone-600 font-bold text-sm">✕</button>
+    </div>
+
+    <div class="space-y-2.5 text-xs">
+      <input type="hidden" id="mediaEditId">
+
+      <!-- 포스터/썸네일 미리보기 & 제목 -->
+      <div class="flex gap-3 items-center p-2.5 rounded-xl bg-stone-50 border border-stone-100">
+        <div class="w-14 h-20 rounded-lg border border-stone-200 shadow-2xs shrink-0 overflow-hidden bg-stone-100 flex flex-col items-center justify-center text-stone-400">
+          <span id="mediaPreviewIcon" class="text-xl">🎬</span>
+          <img id="mediaPreviewCover" src="" class="hidden w-full h-full object-cover">
+        </div>
+        <div class="flex-1 space-y-1.5 min-w-0">
+          <input type="text" id="mediaInputTitle" placeholder="작품명 또는 영상 제목 *" class="w-full bg-white border border-stone-200 rounded-lg px-2 py-1 text-xs font-bold text-stone-800 focus:outline-none focus:border-indigo-400">
+          <input type="url" id="mediaLinkUrl" oninput="onMediaLinkInput(this.value)" placeholder="🔗 유튜브 / OTT 링크 (유튜브 썸네일 자동)" class="w-full bg-white border border-stone-200 rounded-lg px-2 py-1 text-[10px] text-stone-600 focus:outline-none focus:border-indigo-400">
+          <input type="url" id="mediaCoverUrl" oninput="previewMediaCoverFromUrl(this.value)" placeholder="🖼️ 포스터 이미지 URL 직접 입력..." class="w-full bg-white border border-stone-200 rounded-lg px-2 py-1 text-[10px] text-stone-500 focus:outline-none focus:border-indigo-400">
+        </div>
+      </div>
+
+      <!-- 분류 & OTT 플랫폼 -->
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="text-[10px] text-stone-500 block mb-1">콘텐츠 분류</label>
+          <select id="mediaInputCategory" class="w-full bg-stone-50 border border-stone-200 rounded-xl px-2 py-1.5 text-xs text-stone-800 font-semibold cursor-pointer">
+            <option value="드라마">📺 드라마</option>
+            <option value="영화">🎬 영화</option>
+            <option value="애니">✨ 애니</option>
+            <option value="예능">🤣 예능</option>
+            <option value="유튜브">▶️ 유튜브</option>
+            <option value="기타">🎞️ 기타</option>
+          </select>
+        </div>
+        <div>
+          <label class="text-[10px] text-stone-500 block mb-1">플랫폼 (OTT)</label>
+          <select id="mediaInputPlatform" class="w-full bg-stone-50 border border-stone-200 rounded-xl px-2 py-1.5 text-xs text-stone-800 font-semibold cursor-pointer">
+            <option value="넷플릭스">넷플릭스</option>
+            <option value="웨이브">웨이브</option>
+            <option value="디즈니+">디즈니+</option>
+            <option value="쿠팡플레이">쿠팡플레이</option>
+            <option value="티빙">티빙</option>
+            <option value="유튜브">유튜브</option>
+            <option value="극장">극장</option>
+            <option value="기타">기타</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- 감상 상태 & 회차(재탕) -->
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="text-[10px] text-stone-500 block mb-1">감상 상태</label>
+          <select id="mediaInputStatus" class="w-full bg-stone-50 border border-stone-200 rounded-xl px-2 py-1.5 text-xs text-stone-800 font-semibold cursor-pointer">
+            <option value="wish">👀 보고싶음 (위시)</option>
+            <option value="watching">▶️ 보는 중</option>
+            <option value="completed">🏆 완주 (다 봄)</option>
+            <option value="stopped">⏸️ 보류·하차</option>
+          </select>
+        </div>
+        <div>
+          <label class="text-[10px] text-stone-500 block mb-1">회차 (정주행)</label>
+          <select id="mediaInputRewatch" class="w-full bg-stone-50 border border-stone-200 rounded-xl px-2 py-1.5 text-xs text-stone-800 cursor-pointer">
+            <option value="1">1회차 (첫 감상)</option>
+            <option value="2">🔁 2회차 (재탕)</option>
+            <option value="3">🔁 3회차</option>
+            <option value="4">🔁 4회차+</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- 시작일 & 완주일 -->
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="text-[10px] text-stone-500 block mb-1">시작일</label>
+          <input type="date" id="mediaInputStartDate" class="w-full bg-stone-50 border border-stone-200 rounded-xl p-1 text-[11px]">
+        </div>
+        <div>
+          <label class="text-[10px] text-stone-500 block mb-1">완주일</label>
+          <input type="date" id="mediaInputEndDate" class="w-full bg-stone-50 border border-stone-200 rounded-xl p-1 text-[11px]">
+        </div>
+      </div>
+
+      <!-- 신호등 평가 & 별점 -->
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="text-[10px] text-stone-500 block mb-1">🚦 신호등 평가</label>
+          <select id="mediaInputSignal" class="w-full bg-stone-50 border border-stone-200 rounded-xl px-2 py-1.5 text-xs cursor-pointer">
+            <option value="none">선택 안함</option>
+            <option value="green">🟢 초록불 (강추!)</option>
+            <option value="yellow">🟡 노랑불 (무난)</option>
+            <option value="red">🔴 빨강불 (비추)</option>
+          </select>
+        </div>
+        <div>
+          <label class="text-[10px] text-stone-500 block mb-1">⭐ 나의 별점</label>
+          <select id="mediaInputRating" class="w-full bg-stone-50 border border-stone-200 rounded-xl px-2 py-1.5 text-xs cursor-pointer">
+            <option value="5">⭐⭐⭐⭐⭐ 5.0</option>
+            <option value="4.5">⭐⭐⭐⭐✨ 4.5</option>
+            <option value="4">⭐⭐⭐⭐ 4.0</option>
+            <option value="3.5">⭐⭐⭐✨ 3.5</option>
+            <option value="3">⭐⭐⭐ 3.0</option>
+            <option value="2.5">⭐⭐✨ 2.5</option>
+            <option value="2">⭐⭐ 2.0</option>
+            <option value="1.5">⭐✨ 1.5</option>
+            <option value="1">⭐ 1.0</option>
+            <option value="0.5">✨ 0.5</option>
+            <option value="0" selected>평점 없음</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- 위시 메모 & 취향 태그 -->
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="text-[10px] text-stone-500 block mb-1">💡 위시 이유 / 한줄 메모</label>
+          <input type="text" id="mediaInputWishMemo" placeholder="예: 인스타 추천작" class="w-full bg-stone-50 border border-stone-200 rounded-xl px-2.5 py-1.5 text-xs">
+        </div>
+        <div>
+          <label class="text-[10px] text-stone-500 block mb-1">🏷️ 취향 태그</label>
+          <input type="text" id="mediaInputTags" placeholder="예: #힐링 #반전" class="w-full bg-stone-50 border border-stone-200 rounded-xl px-2.5 py-1.5 text-xs">
+        </div>
+      </div>
+
+      <!-- 전체 감상평 -->
+      <div>
+        <label class="text-[10px] text-stone-500 block mb-1">💬 전체 감상평</label>
+        <textarea id="mediaInputReview" rows="2" oninput="this.style.height = ''; this.style.height = this.scrollHeight + 'px'" placeholder="작품에 대한 전체 감상을 남겨보세요." class="w-full bg-stone-50 border border-stone-200 rounded-xl p-2 text-xs focus:outline-none focus:border-indigo-400 resize-none overflow-hidden min-h-[56px]"></textarea>
+      </div>
+
+      <!-- 명대사 수집 -->
+      <div class="bg-indigo-50/50 border border-indigo-100 rounded-xl p-3">
+        <div class="flex items-center justify-between mb-2">
+          <h4 class="text-xs font-bold text-stone-700 flex items-center gap-1"><span>✍️</span> 명대사 수집</h4>
+        </div>
+        <div id="mediaQuotesContainer" class="space-y-1.5 mb-2"></div>
+        <button type="button" onclick="addMediaQuoteField()" class="w-full py-1.5 border border-dashed border-indigo-300 text-indigo-700 bg-indigo-50/80 hover:bg-indigo-100 rounded-lg text-[10px] font-bold transition">
+          + 명대사 수집하기
+        </button>
+      </div>
+    </div>
+
+    <div class="flex gap-2 pt-2 border-t border-stone-100 shrink-0">
+      <button type="button" onclick="saveMediaMaster()" class="flex-1 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl shadow-xs transition-colors">저장하기</button>
+      <button type="button" id="mediaModalDeleteBtn" onclick="deleteCurrentMedia()" class="hidden py-2 px-3 bg-rose-50 text-rose-600 border border-rose-200 text-xs font-bold rounded-xl">삭제</button>
+      <button type="button" onclick="closeMediaDetailModal()" class="py-2 px-3 bg-stone-100 text-stone-600 text-xs rounded-xl">닫기</button>
+    </div>
+  </div>
+</div>
+
+<!-- 📁 거대한 통합 두뇌 파일 1개만 연결 -->
+<script src="js/main.js?v=20261215_v1"></script>
+</body>
+    
 <!-- 📁 거대한 통합 두뇌 파일 1개만 연결 -->
 <script src="js/main.js?v=20261211_v1"></script>
 </body>
