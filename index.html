@@ -1417,17 +1417,6 @@
       <button onclick="closeBookDetailModal()" class="text-stone-400 hover:text-stone-600 font-bold text-sm">✕</button>
     </div>
 
-    <!-- 구글 북스 검색 바 (등록 시에만 표시) -->
-    <div id="bookSearchSection" class="space-y-1.5">
-      <label class="text-[10px] text-stone-500 font-semibold block">🔍 구글 도서 자동 검색</label>
-      <div class="flex gap-1.5">
-        <input type="text" id="bookSearchKeyword" placeholder="책 제목 또는 저자 입력" onkeydown="if(event.key==='Enter') searchGoogleBooks()" class="flex-1 bg-stone-50 border border-stone-200 rounded-xl px-2.5 py-1.5 text-xs focus:outline-none focus:border-amber-400">
-        <button onclick="searchGoogleBooks()" class="px-3 py-1.5 bg-stone-800 text-white rounded-xl text-xs font-bold shrink-0">검색</button>
-      </div>
-      <!-- 검색 결과 리스트 (최대 5개 노출) -->
-      <div id="bookSearchResults" class="hidden space-y-1 max-h-40 overflow-y-auto border border-stone-100 rounded-xl p-1 bg-stone-50/50 text-[11px]"></div>
-    </div>
-
     <!-- 기본 입력 폼 -->
     <div class="space-y-2 text-xs">
       <input type="hidden" id="bookEditId">
@@ -2099,6 +2088,7 @@
           <label class="text-[10px] text-stone-500 block mb-1">회차 (정주행)</label>
           <select id="mediaInputRewatch" class="w-full bg-stone-50 border border-stone-200 rounded-xl px-2 py-1.5 text-xs text-stone-800 cursor-pointer">
             <option value="1">1회차 (첫 감상)</option>
+            <option value="ongoing">🔄 상시 시청 (예능·유튜브)</option>
             <option value="2">🔁 2회차 (재탕)</option>
             <option value="3">🔁 3회차</option>
             <option value="4">🔁 4회차+</option>
@@ -2165,14 +2155,14 @@
         <textarea id="mediaInputReview" rows="2" oninput="this.style.height = ''; this.style.height = this.scrollHeight + 'px'" placeholder="작품에 대한 전체 감상을 남겨보세요." class="w-full bg-stone-50 border border-stone-200 rounded-xl p-2 text-xs focus:outline-none focus:border-indigo-400 resize-none overflow-hidden min-h-[56px]"></textarea>
       </div>
 
-      <!-- 명대사 수집 -->
+      <!-- 회차별 감상 기록 (수정/추가 통합) -->
       <div class="bg-indigo-50/50 border border-indigo-100 rounded-xl p-3">
         <div class="flex items-center justify-between mb-2">
-          <h4 class="text-xs font-bold text-stone-700 flex items-center gap-1"><span>✍️</span> 명대사 수집</h4>
+          <h4 class="text-xs font-bold text-stone-700 flex items-center gap-1"><span>🎬</span> 회차별 감상 기록</h4>
         </div>
-        <div id="mediaQuotesContainer" class="space-y-1.5 mb-2"></div>
-        <button type="button" onclick="addMediaQuoteField()" class="w-full py-1.5 border border-dashed border-indigo-300 text-indigo-700 bg-indigo-50/80 hover:bg-indigo-100 rounded-lg text-[10px] font-bold transition">
-          + 명대사 수집하기
+        <div id="mediaLogsEditContainer" class="space-y-1.5 mb-2"></div>
+        <button type="button" onclick="addMediaEditLogField()" class="w-full py-1.5 border border-dashed border-indigo-300 text-indigo-700 bg-indigo-50/80 hover:bg-indigo-100 rounded-lg text-[10px] font-bold transition">
+          + 회차 기록 추가하기
         </button>
       </div>
     </div>
@@ -2187,6 +2177,6 @@
 
     
 <!-- 📁 거대한 통합 두뇌 파일 1개만 연결 -->
-<script src="js/main.js?v=20261215_v5"></script>
+<script src="js/main.js?v=20261215_v6"></script>
 </body>
 </html>
