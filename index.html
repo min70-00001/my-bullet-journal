@@ -976,7 +976,18 @@
               <button type="button" onclick="filterBookCategory('인문·철학')" class="px-2.5 py-1 rounded-full bg-stone-100 text-stone-600 font-medium whitespace-nowrap shrink-0">인문·철학</button>
               <button type="button" onclick="filterBookCategory('과학·기술')" class="px-2.5 py-1 rounded-full bg-stone-100 text-stone-600 font-medium whitespace-nowrap shrink-0">과학·기술</button>
             </div>
-
+            
+            <!-- 독서 형태 & 경로 필터 -->
+            <div class="flex gap-1 overflow-x-auto no-scrollbar text-[10px] pb-0.5">
+              <button type="button" onclick="filterBookSub('all')" data-sub="all" class="book-sub-btn px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-900 font-bold whitespace-nowrap shrink-0">전체 형태</button>
+              <button type="button" onclick="filterBookSub('전자책')" data-sub="전자책" class="book-sub-btn px-2 py-0.5 rounded-md bg-stone-50 text-stone-500 border border-stone-200 whitespace-nowrap shrink-0">📱 전자책</button>
+              <button type="button" onclick="filterBookSub('종이책')" data-sub="종이책" class="book-sub-btn px-2 py-0.5 rounded-md bg-stone-50 text-stone-500 border border-stone-200 whitespace-nowrap shrink-0">📖 종이책</button>
+              <button type="button" onclick="filterBookSub('오디오북')" data-sub="오디오북" class="book-sub-btn px-2 py-0.5 rounded-md bg-stone-50 text-stone-500 border border-stone-200 whitespace-nowrap shrink-0">🎧 오디오북</button>
+              <button type="button" onclick="filterBookSub('밀리의 서재')" data-sub="밀리의 서재" class="book-sub-btn px-2 py-0.5 rounded-md bg-stone-50 text-stone-500 border border-stone-200 whitespace-nowrap shrink-0">💛 밀리의 서재</button>
+              <button type="button" onclick="filterBookSub('전자도서관')" data-sub="전자도서관" class="book-sub-btn px-2 py-0.5 rounded-md bg-stone-50 text-stone-500 border border-stone-200 whitespace-nowrap shrink-0">🏛️ 전자도서관</button>
+              <button type="button" onclick="filterBookSub('구매·소장')" data-sub="구매·소장" class="book-sub-btn px-2 py-0.5 rounded-md bg-stone-50 text-stone-500 border border-stone-200 whitespace-nowrap shrink-0">🛍️ 구매·소장</button>
+            </div>
+            
             <!-- 도서 목록 렌더링 영역 -->
             <div id="bookShelfList" class="space-y-2.5"></div>
           </div>
@@ -1424,7 +1435,7 @@
     </div>
   </div>
 
-<!-- 📚 독서 책장 등록/수정 모달 (콘텐츠 보관함과 디자인 통일) -->
+<!-- 📚 독서 책장 등록/수정 모달 -->
 <div id="bookDetailModal" class="hidden fixed inset-0 z-[75] bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
   <div class="bg-white rounded-2xl p-5 max-w-sm w-full space-y-3 shadow-xl max-h-[90vh] overflow-y-auto no-scrollbar">
     <div class="flex items-center justify-between border-b border-stone-100 pb-2">
@@ -1474,6 +1485,28 @@
             <option value="reading" selected>📖 읽고 있는 책</option>
             <option value="completed">🏆 완독 (다 읽음)</option>
             <option value="stopped">⏸️ 보류·중단</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- 독서 형태 & 경로·소장 -->
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="text-[10px] text-stone-500 block mb-1">독서 형태 (단위 자동)</label>
+          <select id="bookInputFormat" onchange="updateBookUnitPlaceholders()" class="w-full bg-stone-50 border border-stone-200 rounded-xl px-2 py-1.5 text-xs text-stone-800 font-semibold cursor-pointer">
+            <option value="전자책">📱 전자책 (%)</option>
+            <option value="종이책">📖 종이책 (p.)</option>
+            <option value="오디오북">🎧 오디오북 (%)</option>
+          </select>
+        </div>
+        <div>
+          <label class="text-[10px] text-stone-500 block mb-1">경로 · 소장</label>
+          <select id="bookInputSource" class="w-full bg-stone-50 border border-stone-200 rounded-xl px-2 py-1.5 text-xs text-stone-800 font-semibold cursor-pointer">
+            <option value="구매·소장">🛍️ 구매·소장</option>
+            <option value="밀리의 서재">💛 밀리의 서재</option>
+            <option value="전자도서관">🏛️ 전자도서관</option>
+            <option value="도서관 대여">📚 도서관 대여</option>
+            <option value="선물·기타">🎁 선물·기타</option>
           </select>
         </div>
       </div>
@@ -1531,10 +1564,16 @@
         </div>
       </div>
 
-      <!-- 한 줄 서평 / 감상 메모 -->
+      <!-- 책 소개 (독후감 복사 연동) -->
       <div>
-        <label class="text-[10px] text-stone-500 block mb-1">💬 한 줄 서평 / 감상 메모</label>
-        <textarea id="bookInputReview" rows="2" oninput="this.style.height = ''; this.style.height = this.scrollHeight + 'px'" placeholder="책을 읽고 느낀 점을 자유롭게 남겨보세요." class="w-full bg-stone-50 border border-stone-200 rounded-xl p-2 text-xs focus:outline-none focus:border-emerald-400 resize-none overflow-hidden min-h-[56px]"></textarea>
+        <label class="text-[10px] text-stone-500 block mb-1">📖 책 소개 (독후감 복사 연동)</label>
+        <textarea id="bookInputIntro" rows="2" oninput="this.style.height = ''; this.style.height = this.scrollHeight + 'px'" placeholder="책 줄거리나 간단한 소개를 적어보세요." class="w-full bg-stone-50 border border-stone-200 rounded-xl p-2 text-xs focus:outline-none focus:border-emerald-400 resize-none overflow-hidden min-h-[48px]"></textarea>
+      </div>
+
+      <!-- 감상 총평 / 서평 -->
+      <div>
+        <label class="text-[10px] text-stone-500 block mb-1">💬 감상 총평 / 서평</label>
+        <textarea id="bookInputReview" rows="2" oninput="this.style.height = ''; this.style.height = this.scrollHeight + 'px'" placeholder="책을 읽고 느낀 총평을 자유롭게 남겨보세요." class="w-full bg-stone-50 border border-stone-200 rounded-xl p-2 text-xs focus:outline-none focus:border-emerald-400 resize-none overflow-hidden min-h-[56px]"></textarea>
       </div>
 
       <!-- 독서 진도 기록 (수정/추가 통합) -->
@@ -2229,6 +2268,6 @@
 
     
 <!-- 📁 거대한 통합 두뇌 파일 1개만 연결 -->
-<script src="js/main.js?v=20261215_v11"></script>
+<script src="js/main.js?v=20261215_v12"></script>
 </body>
 </html>
