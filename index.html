@@ -951,20 +951,21 @@
               </button>
             </div>
 
-            <!-- 📊 독서 책장 미니 통계 -->
-            <div class="grid grid-cols-3 gap-2 bg-stone-50 p-2.5 rounded-xl border border-stone-100 text-center">
-              <div>
-                <span class="text-[9px] text-stone-400 block">올해 완독</span>
+            <!-- 📊 독서 책장 미니 통계 (클릭 시 결산 팝업) -->
+            <div class="grid grid-cols-3 gap-2 bg-stone-50 p-2 rounded-xl border border-stone-100 text-center">
+              <button type="button" onclick="openStatsSummaryModal('book', 'year')" class="py-1 rounded-lg hover:bg-white transition cursor-pointer">
+                <span class="text-[9px] text-stone-400 block">올해 완독 ›</span>
                 <span id="bookStatCompletedYear" class="text-xs font-extrabold text-emerald-700 font-mono">0편</span>
-              </div>
-              <div class="border-x border-stone-200/70">
-                <span class="text-[9px] text-stone-400 block">이번 달 독서</span>
+              </button>
+              <button type="button" onclick="openStatsSummaryModal('book', 'month')" class="py-1 border-x border-stone-200/70 hover:bg-white transition cursor-pointer">
+                <span class="text-[9px] text-stone-400 block">이번 달 독서 ›</span>
                 <span id="bookStatLogsMonth" class="text-xs font-extrabold text-stone-800 font-mono">0회</span>
-              </div>
-              <div>
-                <span class="text-[9px] text-stone-400 block">평균 별점</span>
+              </button>
+              <button type="button" onclick="openStatsSummaryModal('book', 'rating')" class="py-1 rounded-lg hover:bg-white transition cursor-pointer">
+                <span class="text-[9px] text-stone-400 block">평균 별점 ›</span>
                 <span id="bookStatAvgRating" class="text-xs font-extrabold text-amber-600 font-mono">⭐ 0.0</span>
-              </div>
+              </button>
+            </div>
             </div>
 
             <!-- 카테고리 필터 -->
@@ -1027,19 +1028,20 @@
             </button>
           </div>
 
-          <!-- 📊 왓챠피디아 스타일 미니 취향 통계 -->
-          <div class="grid grid-cols-3 gap-2 bg-stone-50 p-2.5 rounded-xl border border-stone-100 text-center">
-            <div>
-              <span class="text-[9px] text-stone-400 block">올해 완주</span>
-              <span id="mediaStatCompletedYear" class="text-xs font-extrabold text-indigo-700 font-mono">0편</span>
-            </div>
-            <div class="border-x border-stone-200/70">
-              <span class="text-[9px] text-stone-400 block">이번 달 감상</span>
-              <span id="mediaStatLogsMonth" class="text-xs font-extrabold text-stone-800 font-mono">0회</span>
-            </div>
-            <div>
-              <span class="text-[9px] text-stone-400 block">평균 별점</span>
-              <span id="mediaStatAvgRating" class="text-xs font-extrabold text-amber-600 font-mono">⭐ 0.0</span>
+          <!-- 📊 상단 미니 통계 카드 (클릭 시 결산 팝업) -->
+            <div class="grid grid-cols-3 gap-2 bg-stone-50 p-2 rounded-xl border border-stone-100 text-center">
+              <button type="button" onclick="openStatsSummaryModal('media', 'year')" class="py-1 rounded-lg hover:bg-white transition cursor-pointer">
+                <span class="text-[9px] text-stone-400 block">올해 완주 ›</span>
+                <span id="mediaStatCompletedYear" class="text-xs font-extrabold text-indigo-700 font-mono">0편</span>
+              </button>
+              <button type="button" onclick="openStatsSummaryModal('media', 'month')" class="py-1 border-x border-stone-200/70 hover:bg-white transition cursor-pointer">
+                <span class="text-[9px] text-stone-400 block">이번 달 감상 ›</span>
+                <span id="mediaStatLogsMonth" class="text-xs font-extrabold text-stone-800 font-mono">0회</span>
+              </button>
+              <button type="button" onclick="openStatsSummaryModal('media', 'rating')" class="py-1 rounded-lg hover:bg-white transition cursor-pointer">
+                <span class="text-[9px] text-stone-400 block">평균 별점 ›</span>
+                <span id="mediaStatAvgRating" class="text-xs font-extrabold text-amber-600 font-mono">⭐ 0.0</span>
+              </button>
             </div>
           </div>
 
@@ -1444,7 +1446,10 @@
         </div>
         <div class="flex-1 space-y-1.5 min-w-0">
           <input type="text" id="bookInputTitle" placeholder="도서명 *" class="w-full bg-white border border-stone-200 rounded-lg px-2 py-1 text-xs font-bold text-stone-800 focus:outline-none focus:border-emerald-400">
-          <input type="text" id="bookInputAuthor" placeholder="저자 / 출판사" class="w-full bg-white border border-stone-200 rounded-lg px-2 py-1 text-[11px] text-stone-600 focus:outline-none focus:border-emerald-400">
+          <div class="grid grid-cols-2 gap-1.5">
+            <input type="text" id="bookInputAuthor" placeholder="저자" class="w-full bg-white border border-stone-200 rounded-lg px-2 py-1 text-[11px] text-stone-600 focus:outline-none focus:border-emerald-400">
+            <input type="text" id="bookInputPublisher" placeholder="출판사" class="w-full bg-white border border-stone-200 rounded-lg px-2 py-1 text-[11px] text-stone-600 focus:outline-none focus:border-emerald-400">
+          </div>
           <input type="url" id="bookCoverUrl" oninput="previewBookCoverFromUrl(this.value)" placeholder="🖼️ 표지 이미지 URL 붙여넣기..." class="w-full bg-white border border-stone-200 rounded-lg px-2 py-1 text-[10px] text-stone-500 focus:outline-none focus:border-emerald-400">
         </div>
       </div>
@@ -1507,6 +1512,7 @@
         <div>
           <label class="text-[10px] text-stone-500 block mb-1">⭐ 나의 별점</label>
           <select id="bookInputRating" class="w-full bg-stone-50 border border-stone-200 rounded-xl px-2 py-1.5 text-xs cursor-pointer">
+            <option value="0" selected>평점 없음 (완독 후 등록)</option>
             <option value="5">⭐⭐⭐⭐⭐ 5.0</option>
             <option value="4.5">⭐⭐⭐⭐✨ 4.5</option>
             <option value="4">⭐⭐⭐⭐ 4.0</option>
@@ -1517,7 +1523,6 @@
             <option value="1.5">⭐✨ 1.5</option>
             <option value="1">⭐ 1.0</option>
             <option value="0.5">✨ 0.5</option>
-            <option value="0" selected>평점 없음</option>
           </select>
         </div>
         <div>
@@ -2169,6 +2174,7 @@
         <div>
           <label class="text-[10px] text-stone-500 block mb-1">⭐ 나의 별점</label>
           <select id="mediaInputRating" class="w-full bg-stone-50 border border-stone-200 rounded-xl px-2 py-1.5 text-xs cursor-pointer">
+            <option value="0" selected>평점 없음 (완주 후 등록)</option>
             <option value="5">⭐⭐⭐⭐⭐ 5.0</option>
             <option value="4.5">⭐⭐⭐⭐✨ 4.5</option>
             <option value="4">⭐⭐⭐⭐ 4.0</option>
@@ -2179,7 +2185,6 @@
             <option value="1.5">⭐✨ 1.5</option>
             <option value="1">⭐ 1.0</option>
             <option value="0.5">✨ 0.5</option>
-            <option value="0" selected>평점 없음</option>
           </select>
         </div>
       </div>
@@ -2224,6 +2229,6 @@
 
     
 <!-- 📁 거대한 통합 두뇌 파일 1개만 연결 -->
-<script src="js/main.js?v=20261215_v9"></script>
+<script src="js/main.js?v=20261215_v10"></script>
 </body>
 </html>
