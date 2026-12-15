@@ -11110,6 +11110,69 @@ function getBookCoverUrl(b) {
   const raw = b.cover || b.coverUrl || b.thumbnail || b.image || '';
   return normalizeCoverUrl(raw);
 }
+function parseBookTags(tagStr) {
+  if (!tagStr) return [];
+  return String(tagStr)
+    .split(/[#,\s]+/)
+    .map(t => t.trim())
+    .filter(Boolean);
+}
+
+function formatBookPositionUnit(val, format) {
+  const raw = String(val || '').trim();
+  if (!raw) return '';
+  const isPercentType = format === '전자책' || format === '오디오북';
+  if (/^\d+(\.\d+)?$/.test(raw)) {
+    return isPercentType ? `${raw}%` : `p.${raw}`;
+  }
+  return raw;
+}
+
+function updateBookUnitPlaceholders() {
+  const format = document.getElementById('bookInputFormat')?.value || '전자책';
+  const isPercentType = format === '전자책' || format === '오디오북';
+  const ph = isPercentType ? '42%' : 'p.42';
+  document.querySelectorAll('.quote-page-input').forEach(inp => {
+    inp.placeholder = ph;
+    if (inp.value.trim()) {
+      inp.value = formatBookPositionUnit(inp.value, format);
+    }
+  });
+}
+
+function onBookQuotePosBlur(inputEl) {
+  const format = document.getElementById('bookInputFormat')?.value || '전자책';
+  inputEl.value = formatBookPositionUnit(inputEl.value, format);
+}
+
+function calcBookProgressPercent(b) {
+  if (!b || b.status !== 'reading') return 0;
+  const logs = Array.isArray(b.history) ? b.history : [];
+  if (logs.length === 0) return 0;
+
+  const isPercentType = b.format === '전자책' || b.format === '오디오북';
+  for (let i = 0; i < logs.length; i++) {
+    const amt = String(logs[i].amount || '').trim();
+    if (!amt) continue;
+    if (amt.includes('%')) {
+      const m = amt.match(/(\d+(?:\.\d+)?)\s*%/g);
+      if (m && m.length > 0) {
+        const lastNum = parseFloat(m[m.length - 1]);
+        if (!isNaN(lastNum)) return Math.min(100, Math.max(0, Math.round(lastNum)));
+      }
+    } else if (!isPercentType && parseInt(b.totalPage, 10) > 0) {
+      const nums = amt.match(/\d+/g);
+      if (nums && nums.length > 0) {
+        const currentP = parseInt(nums[nums.length - 1], 10);
+        const totalP = parseInt(b.totalPage, 10);
+        if (currentP > 0 && totalP > 0) {
+          return Math.min(100, Math.max(0, Math.round((currentP / totalP) * 100)));
+        }
+      }
+    }
+  }
+  return 0;
+}
 
 function previewBookCoverFromUrl(url) {
   const clean = normalizeCoverUrl(url);
