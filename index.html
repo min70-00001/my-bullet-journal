@@ -936,50 +936,50 @@
   </div>
 </div>
 
-      <!-- B. 독서 책장 모듈 -->
-      <div id="drawerBookModule" class="hidden bg-white border border-stone-200 rounded-2xl p-4 shadow-xs space-y-3">
-        <div class="flex items-center justify-between border-b border-stone-100 pb-2">
-          <div>
-            <h3 class="font-bold text-stone-800 text-xs flex items-center gap-1.5">
-              <span>📚</span> 독서 책장
-            </h3>
-            <p class="text-[10px] text-stone-400 mt-0.5">시작일 ~ 완독일 & 서평 아카이브</p>
-          </div>
-          <button onclick="openBookModal()" class="text-xs bg-emerald-50 hover:bg-emerald-100 text-emerald-800 px-2.5 py-1 rounded-lg font-bold border border-emerald-200">
-            + 도서 등록
-          </button>
-        </div>
+<!-- 📚 3. 독서 책장 모듈 -->
+        <div id="drawerBookModule" class="hidden space-y-3">
+          <div class="bg-white rounded-2xl p-4 border border-stone-200 shadow-2xs space-y-3">
+            <div class="flex items-center justify-between">
+              <div>
+                <h3 class="font-bold text-stone-800 text-xs flex items-center gap-1.5">
+                  <span>📚</span> 독서 책장
+                </h3>
+                <p class="text-[10px] text-stone-400 mt-0.5">시작일 ~ 완독일 & 서평 아카이브</p>
+              </div>
+              <button type="button" onclick="openBookModal()" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] rounded-xl shadow-2xs transition">
+                + 도서 등록
+              </button>
+            </div>
 
-        <!-- 가로 스크롤 장르 칩 바 -->
-        <div class="flex gap-1 overflow-x-auto text-[11px] pb-1 hide-scrollbar">
-          <button onclick="filterBooks('all')" class="px-2.5 py-1 rounded-full bg-stone-800 text-white font-medium whitespace-nowrap shrink-0">전체</button>
-          <button onclick="filterBooks('소설·문학')" class="px-2.5 py-1 rounded-full bg-stone-100 text-stone-600 font-medium whitespace-nowrap shrink-0">소설·문학</button>
-          <button onclick="filterBooks('에세이·시')" class="px-2.5 py-1 rounded-full bg-stone-100 text-stone-600 font-medium whitespace-nowrap shrink-0">에세이·시</button>
-          <button onclick="filterBooks('인문·철학')" class="px-2.5 py-1 rounded-full bg-stone-100 text-stone-600 font-medium whitespace-nowrap shrink-0">인문·철학</button>
-          <button onclick="filterBooks('과학·기술')" class="px-2.5 py-1 rounded-full bg-stone-100 text-stone-600 font-medium whitespace-nowrap shrink-0">과학·기술</button>
-          <button onclick="filterBooks('경제·경영')" class="px-2.5 py-1 rounded-full bg-stone-100 text-stone-600 font-medium whitespace-nowrap shrink-0">경제·경영</button>
-          <button onclick="filterBooks('자기계발')" class="px-2.5 py-1 rounded-full bg-stone-100 text-stone-600 font-medium whitespace-nowrap shrink-0">자기계발</button>
-          <button onclick="filterBooks('예술·취미')" class="px-2.5 py-1 rounded-full bg-stone-100 text-stone-600 font-medium whitespace-nowrap shrink-0">예술·취미</button>
-        </div>
+            <!-- 📊 독서 책장 미니 통계 -->
+            <div class="grid grid-cols-3 gap-2 bg-stone-50 p-2.5 rounded-xl border border-stone-100 text-center">
+              <div>
+                <span class="text-[9px] text-stone-400 block">올해 완독</span>
+                <span id="bookStatCompletedYear" class="text-xs font-extrabold text-emerald-700 font-mono">0편</span>
+              </div>
+              <div class="border-x border-stone-200/70">
+                <span class="text-[9px] text-stone-400 block">이번 달 독서</span>
+                <span id="bookStatLogsMonth" class="text-xs font-extrabold text-stone-800 font-mono">0회</span>
+              </div>
+              <div>
+                <span class="text-[9px] text-stone-400 block">평균 별점</span>
+                <span id="bookStatAvgRating" class="text-xs font-extrabold text-amber-600 font-mono">⭐ 0.0</span>
+              </div>
+            </div>
 
-        <div id="bookshelfList" class="space-y-2 max-h-96 overflow-y-auto pr-1"></div>
-      </div>
-        
-          <!-- 📊 독서 책장 미니 통계 -->
-          <div class="grid grid-cols-3 gap-2 bg-stone-50 p-2.5 rounded-xl border border-stone-100 text-center">
-            <div>
-              <span class="text-[9px] text-stone-400 block">올해 완독</span>
-              <span id="bookStatCompletedYear" class="text-xs font-extrabold text-emerald-700 font-mono">0편</span>
+            <!-- 카테고리 필터 -->
+            <div class="flex gap-1.5 overflow-x-auto no-scrollbar text-[11px] pb-0.5">
+              <button type="button" onclick="filterBookCategory('전체')" class="px-2.5 py-1 rounded-full bg-stone-800 text-white font-bold whitespace-nowrap shrink-0">전체</button>
+              <button type="button" onclick="filterBookCategory('소설·문학')" class="px-2.5 py-1 rounded-full bg-stone-100 text-stone-600 font-medium whitespace-nowrap shrink-0">소설·문학</button>
+              <button type="button" onclick="filterBookCategory('에세이·시')" class="px-2.5 py-1 rounded-full bg-stone-100 text-stone-600 font-medium whitespace-nowrap shrink-0">에세이·시</button>
+              <button type="button" onclick="filterBookCategory('인문·철학')" class="px-2.5 py-1 rounded-full bg-stone-100 text-stone-600 font-medium whitespace-nowrap shrink-0">인문·철학</button>
+              <button type="button" onclick="filterBookCategory('과학·기술')" class="px-2.5 py-1 rounded-full bg-stone-100 text-stone-600 font-medium whitespace-nowrap shrink-0">과학·기술</button>
             </div>
-            <div class="border-x border-stone-200/70">
-              <span class="text-[9px] text-stone-400 block">이번 달 독서</span>
-              <span id="bookStatLogsMonth" class="text-xs font-extrabold text-stone-800 font-mono">0회</span>
-            </div>
-            <div>
-              <span class="text-[9px] text-stone-400 block">평균 별점</span>
-              <span id="bookStatAvgRating" class="text-xs font-extrabold text-amber-600 font-mono">⭐ 0.0</span>
-            </div>
+
+            <!-- 도서 목록 렌더링 영역 -->
+            <div id="bookShelfList" class="space-y-2.5"></div>
           </div>
+        </div>
         
       <!-- 🧶 뜨개 쇼룸 서브 모듈 (id: drawerKnitModule) -->
       <div id="drawerKnitModule" class="hidden space-y-3">
@@ -2224,6 +2224,6 @@
 
     
 <!-- 📁 거대한 통합 두뇌 파일 1개만 연결 -->
-<script src="js/main.js?v=20261215_v8"></script>
+<script src="js/main.js?v=20261215_v9"></script>
 </body>
 </html>
