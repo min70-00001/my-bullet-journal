@@ -11485,6 +11485,13 @@ async function downloadBookCover(id) {
 }
 
 // 📖 독서 책장: 감상 전용 모달
+function formatBookRangeAmount(startVal, endVal, format) {
+  const s = formatBookPositionUnit(startVal, format);
+  const e = formatBookPositionUnit(endVal, format);
+  if (s && e) return s === e ? s : `${s} ~ ${e}`;
+  return s || e || '';
+}
+
 function toggleBookQuickLogForm() {
   const form = document.getElementById('bookQuickLogForm');
   if (form) form.classList.toggle('hidden');
@@ -11541,8 +11548,10 @@ function openBookViewModal(id) {
   const coverSrc = getBookCoverUrl(b);
   const tags = parseBookTags(b.tags);
   const authorPubText = [b.author, b.publisher].filter(Boolean).join(' · ');
-  const isPercentType = b.format === '전자책' || b.format === '오디오북';
-  const logPlaceholder = isPercentType ? '분량 (예: 15% ~ 42%)' : '분량 (예: p.12~45)';
+  const bookFmt = b.format || '종이책';
+  const isPercentType = bookFmt === '전자책' || bookFmt === '오디오북';
+  const startPh = isPercentType ? '15%' : 'p.12';
+  const endPh = isPercentType ? '42%' : 'p.45';
 
   modalEl.className = 'fixed inset-0 z-[80] bg-black/40 backdrop-blur-xs flex items-center justify-center p-4';
   modalEl.innerHTML = `
@@ -11598,7 +11607,12 @@ function openBookViewModal(id) {
               ${tags.map(t => `<button type="button" onclick="filterBookByTag('${t.replace(/'/g, "\\'")}')" class="text-[10px] bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200/80 px-2 py-0.5 rounded-full font-bold transition">#${t}</button>`).join('')}
             </div>
           ` : ''}
-          ${b.review ? `<p class="text-[11px] text-stone-700 leading-relaxed whitespace-pre-wrap ${tags.length > 0 ? 'pt-1.5 border-t border-stone-200/60' : ''}">${b.review}</p>` : ''}
+          ${b.review ? `
+            <div class="space-y-1 ${tags.length > 0 ? 'pt-2 border-t border-stone-200/60' : ''}">
+              <div class="text-[10px] font-bold text-stone-700">💬 감상 총평</div>
+              <p class="text-[11px] text-stone-700 leading-relaxed whitespace-pre-wrap">${b.review}</p>
+            </div>
+          ` : ''}
         </div>
       ` : ''}
 
@@ -11610,9 +11624,15 @@ function openBookViewModal(id) {
         </div>
 
         <div id="bookQuickLogForm" class="hidden bg-emerald-50/60 border border-emerald-100 p-3 rounded-xl space-y-2 text-xs">
-          <div class="grid grid-cols-2 gap-1.5">
-            <input type="date" id="bookLogDate" value="${currentDate}" class="bg-white border border-emerald-200/80 rounded-lg px-2 py-1 text-[11px]">
-            <input type="text" id="bookLogAmount" placeholder="${logPlaceholder}" class="bg-white border border-emerald-200/80 rounded-lg px-2 py-1 text-[11px]">
+          <div class="flex items-center gap-1.5 text-[10px] text-stone-500">
+            <span>📅 독서날짜:</span>
+            <input type="date" id="bookLogDate" value="${currentDate}" class="flex-1 bg-white border border-emerald-200/80 rounded-lg px-2 py-1 text-[11px] text-stone-700">
+          </div>
+          <div class="flex items-center gap-1.5 text-[10px] text-stone-500">
+            <span>${isPercentType ? '📱 진행률(%):' : '📖 읽은 쪽수:'}</span>
+            <input type="text" inputmode="decimal" id="bookLogStartAmt" placeholder="${startPh}" onblur="this.value = formatBookPositionUnit(this.value, '${bookFmt}')" class="w-16 bg-white border border-emerald-200/80 rounded-lg px-1.5 py-1 text-center font-mono text-[11px] text-stone-800">
+            <span>~</span>
+            <input type="text" inputmode="decimal" id="bookLogEndAmt" placeholder="${endPh}" onblur="this.value = formatBookPositionUnit(this.value, '${bookFmt}')" class="w-16 bg-white border border-emerald-200/80 rounded-lg px-1.5 py-1 text-center font-mono text-[11px] text-stone-800">
           </div>
           <div class="flex items-center gap-1.5 text-[10px] text-stone-500">
             <span>⏱️ 독서시간(선택):</span>
@@ -11652,8 +11672,9 @@ async function addBookReadingLog(bookId) {
   if (idx === -1) return;
 
   const logDate = document.getElementById('bookLogDate').value || currentDate;
-  const rawAmt = document.getElementById('bookLogAmount').value.trim();
-  const amount = formatBookPositionUnit(rawAmt, books[idx].format || '종이책');
+  const startAmt = document.getElementById('bookLogStartAmt')?.value.trim() || '';
+  const endAmt = document.getElementById('bookLogEndAmt')?.value.trim() || '';
+  const amount = formatBookRangeAmount(startAmt, endAmt, books[idx].format || '종이책');
   const startTime = document.getElementById('bookLogStartTime').value.trim();
   const endTime = document.getElementById('bookLogEndTime').value.trim();
   const note = document.getElementById('bookLogNote').value.trim();
@@ -11831,6 +11852,16 @@ function closeBookDetailModal() {
 function addBookEditLogField(logObj = {}) {
   const container = document.getElementById('bookLogsEditContainer');
   if (!container) return;
+  const format = document.getElementById('bookInputFormat')?.value || '전자책';
+  const isPercentType = format === '전자책' || format === '오디오북';
+  const startPh = isPercentType ? '15%' : 'p.12';
+  const endPh = isPercentType ? '42%' : 'p.45';
+
+  const rawAmt = String(logObj.amount || '').trim();
+  const amtParts = rawAmt.split('~').map(s => s.trim());
+  const startAmt = amtParts[0] || '';
+  const endAmt = amtParts.length > 1 ? amtParts.slice(1).join('~').trim() : '';
+
   const row = document.createElement('div');
   row.className = 'book-edit-log-row p-2 bg-white border border-emerald-200/80 rounded-lg space-y-1.5';
   const logId = logObj.id || ('log_' + Date.now() + '_' + Math.floor(Math.random() * 1000));
@@ -11838,8 +11869,10 @@ function addBookEditLogField(logObj = {}) {
     <input type="hidden" class="edit-book-log-id" value="${logId}">
     <div class="flex gap-1 items-center">
       <input type="date" value="${logObj.date || currentDate}" class="edit-book-log-date bg-stone-50 border border-stone-200 rounded px-1.5 py-0.5 text-[10px] font-mono">
-      <input type="text" value="${(logObj.amount || '').replace(/"/g, '&quot;')}" placeholder="분량 (예: p.12~45)" class="edit-book-log-amt flex-1 min-w-0 bg-stone-50 border border-stone-200 rounded px-2 py-0.5 text-[11px] font-bold">
-      <button type="button" onclick="this.closest('.book-edit-log-row').remove()" class="text-stone-300 hover:text-rose-500 text-xs px-1">✕</button>
+      <input type="text" inputmode="decimal" value="${startAmt.replace(/"/g, '&quot;')}" placeholder="${startPh}" onblur="this.value = formatBookPositionUnit(this.value, document.getElementById('bookInputFormat')?.value || '종이책')" class="edit-book-log-start w-14 bg-stone-50 border border-stone-200 rounded px-1.5 py-0.5 text-center text-[11px] font-mono font-bold">
+      <span class="text-[10px] text-stone-400">~</span>
+      <input type="text" inputmode="decimal" value="${endAmt.replace(/"/g, '&quot;')}" placeholder="${endPh}" onblur="this.value = formatBookPositionUnit(this.value, document.getElementById('bookInputFormat')?.value || '종이책')" class="edit-book-log-end w-14 bg-stone-50 border border-stone-200 rounded px-1.5 py-0.5 text-center text-[11px] font-mono font-bold">
+      <button type="button" onclick="this.closest('.book-edit-log-row').remove()" class="ml-auto text-stone-300 hover:text-rose-500 text-xs px-1">✕</button>
     </div>
     <div class="flex gap-1 items-center">
       <input type="text" value="${(logObj.timeRange || '').replace(/"/g, '&quot;')}" placeholder="시간(선택)" class="edit-book-log-time w-20 bg-stone-50 border border-stone-200 rounded px-1.5 py-0.5 text-[10px] font-mono">
@@ -11881,8 +11914,9 @@ function saveBookMaster() {
   document.querySelectorAll('.book-edit-log-row').forEach(row => {
     const id = row.querySelector('.edit-book-log-id')?.value || ('log_' + Date.now());
     const date = row.querySelector('.edit-book-log-date')?.value || currentDate;
-    const rawAmt = row.querySelector('.edit-book-log-amt')?.value.trim() || '';
-    const amount = formatBookPositionUnit(rawAmt, formatVal);
+    const startAmt = row.querySelector('.edit-book-log-start')?.value.trim() || '';
+    const endAmt = row.querySelector('.edit-book-log-end')?.value.trim() || '';
+    const amount = formatBookRangeAmount(startAmt, endAmt, formatVal);
     const timeRange = row.querySelector('.edit-book-log-time')?.value.trim() || '';
     const note = row.querySelector('.edit-book-log-note')?.value.trim() || '';
     if (amount || note) {
