@@ -11242,6 +11242,25 @@ function renderBookShelf() {
     return matchCat && matchSub && matchTag;
   });
 
+  // 📌 정렬: 읽는 중 우선 -> 완독(완독일 최근순) -> 읽을 책 -> 보류·중단
+  const statusPriority = { reading: 1, completed: 2, wish: 3, stopped: 4 };
+  const sortedFiltered = [...filtered].sort((a, b) => {
+    const pA = statusPriority[a.status] || 5;
+    const pB = statusPriority[b.status] || 5;
+    if (pA !== pB) return pA - pB;
+
+    if (a.status === 'completed') {
+      const dA = a.endDate || a.startDate || '';
+      const dB = b.endDate || b.startDate || '';
+      if (dA !== dB) return dB.localeCompare(dA);
+    } else if (a.status === 'reading' || a.status === 'stopped') {
+      const dA = a.startDate || a.endDate || '';
+      const dB = b.startDate || b.endDate || '';
+      if (dA !== dB) return dB.localeCompare(dA);
+    }
+    return 0;
+  });
+
   // 🏷️ 활성 태그 필터 배너
   let tagBar = document.getElementById('bookActiveTagBar');
   if (!tagBar && container.parentElement) {
@@ -11253,7 +11272,7 @@ function renderBookShelf() {
     if (currentBookTagFilter) {
       tagBar.className = 'flex items-center justify-between bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-1.5 text-[11px]';
       tagBar.innerHTML = `
-        <span class="font-bold text-emerald-800">🏷️ #${currentBookTagFilter} 모아보기 <span class="font-normal text-emerald-600">(${filtered.length}권)</span></span>
+        <span class="font-bold text-emerald-800">🏷️ #${currentBookTagFilter} 모아보기 <span class="font-normal text-emerald-600">(${sortedFiltered.length}권)</span></span>
         <button type="button" onclick="clearBookTagFilter()" class="text-[10px] bg-white text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-lg font-bold hover:bg-emerald-100">✕ 해제</button>
       `;
     } else {
@@ -11262,7 +11281,7 @@ function renderBookShelf() {
     }
   }
 
-  if (filtered.length === 0) {
+  if (sortedFiltered.length === 0) {
     container.innerHTML = `
       <div class="bg-stone-50 rounded-xl p-6 text-center text-stone-400 text-xs border border-stone-200">
         <p>${currentBookTagFilter ? `#${currentBookTagFilter} 태그가 달린 책이 없어요 🏷️` : '해당 조건의 도서가 없어요 📚'}</p>
@@ -11279,7 +11298,7 @@ function renderBookShelf() {
     stopped: '<span class="bg-rose-50 text-rose-800 border border-rose-200 text-[9px] px-1.5 py-0.2 rounded font-bold shrink-0">보류·중단</span>'
   };
 
-  container.innerHTML = filtered.map(b => {
+  container.innerHTML = sortedFiltered.map(b => {
     const coverSrc = getBookCoverUrl(b);
     const latestLog = (b.history && b.history.length > 0) ? b.history[0] : null;
     const isFinished = b.status === 'completed' || b.status === 'stopped';
@@ -11507,9 +11526,12 @@ function openBookViewModal(id) {
   const quotesHtml = (Array.isArray(b.quotes) && b.quotes.length > 0) ? b.quotes.map(q => {
     const pos = formatBookPositionUnit(q.page, b.format || '종이책');
     return `
-      <div class="flex gap-2 items-start mb-1.5 last:mb-0">
-        ${pos ? `<span class="shrink-0 text-[9px] font-bold text-amber-800 bg-amber-100/70 border border-amber-200 px-1.5 py-0.5 rounded mt-0.5 font-mono">${pos}</span>` : ''}
-        <p class="text-[11px] text-stone-700 leading-relaxed break-words">${q.text}</p>
+      <div class="pb-2.5 mb-2.5 border-b border-dashed border-amber-200/80 last:border-b-0 last:pb-0 last:mb-0 space-y-1">
+        <div class="flex items-center gap-1.5">
+          <span class="text-xs leading-none">🔖</span>
+          ${pos ? `<span class="text-[9px] font-bold text-amber-800 bg-amber-100/80 border border-amber-200 px-1.5 py-0.5 rounded font-mono">${pos}</span>` : ''}
+        </div>
+        <p class="text-[11px] text-stone-700 leading-relaxed whitespace-pre-wrap break-words pl-0.5">${q.text}</p>
       </div>
     `;
   }).join('') : '';
@@ -13266,6 +13288,19 @@ function fitTextCanvas(ctx, text, maxWidth) {
   return trimmed + '…';
 }
 
+window._annualGeneratedImages = [];
+
+function downloadAnnualSingleImage(idx) {
+  const item = (window._annualGeneratedImages || [])[idx];
+  if (!item) return;
+  const link = document.createElement('a');
+  link.href = item.dataUrl;
+  link.download = item.fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
+
 async function exportAnnualStatsImages() {
   const isBook = currentStatsDomain === 'book';
   const rawList = isBook ? getBooksMaster() : (window.mingleMediaList || []);
@@ -13291,14 +13326,12 @@ async function exportAnnualStatsImages() {
   }
 
   try {
-    // 1. 표지 이미지 병렬 로드 (네이버 프록시 자동 우회 포함)
     const imgMap = {};
     await Promise.all(yearCompleted.map(async item => {
       const url = isBook ? getBookCoverUrl(item) : formatMediaCoverUrl(item.cover);
       imgMap[item.id] = await loadCorsSafeImageForCanvas(url);
     }));
 
-    // 2. 월별 그룹핑 (1월 -> 12월 순)
     const byMonth = {};
     yearCompleted.forEach(item => {
       const refDate = item.endDate || item.startDate || '';
@@ -13308,12 +13341,11 @@ async function exportAnnualStatsImages() {
     });
     const monthKeys = Object.keys(byMonth).sort((a, b) => a.localeCompare(b));
 
-    // 3. 인스타 피드 4:5 (1080 x 1350) 페이지 레이아웃 분할 계산
     const W = 1080;
     const H = 1350;
     const PAD_X = 64;
     const GAP_X = 22;
-    const CARD_W = Math.floor((W - PAD_X * 2 - GAP_X * 2) / 3); // 302px
+    const CARD_W = Math.floor((W - PAD_X * 2 - GAP_X * 2) / 3);
     const CARD_H = 342;
     const GAP_Y = 18;
     const MONTH_HDR_H = 52;
@@ -13328,7 +13360,6 @@ async function exportAnnualStatsImages() {
       const monthTitle = mKey === '99' ? '날짜 미지정' : `${parseInt(mKey, 10)}월`;
       const unit = isBook ? '권' : '편';
 
-      // 월 헤더 + 최소 1행(CARD_H) 공간이 부족하면 다음 장으로 넘김
       if (cursorY + MONTH_HDR_H + 12 + CARD_H > MAX_Y && currentPage.blocks.length > 0) {
         pages.push(currentPage);
         currentPage = { isFirst: false, blocks: [] };
@@ -13361,7 +13392,6 @@ async function exportAnnualStatsImages() {
 
     if (currentPage.blocks.length > 0) pages.push(currentPage);
 
-    // 통계 요약 수치
     const totalCount = yearCompleted.length;
     const totalPages = isBook ? yearCompleted.reduce((s, b) => s + (parseInt(b.totalPage, 10) || 0), 0) : 0;
     const rated = yearCompleted.filter(i => parseFloat(i.rating) > 0);
@@ -13375,7 +13405,8 @@ async function exportAnnualStatsImages() {
     const pastelFallbacks = ['#D1FAE5', '#FEF3C7', '#FFE4E6', '#E0E7FF', '#CCFBF1', '#FFEDD5'];
     const fontBase = 'Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
 
-    // 4. 각 페이지 Canvas 렌더링 & 순차 다운로드
+    const generated = [];
+
     for (let pIdx = 0; pIdx < pages.length; pIdx++) {
       const page = pages[pIdx];
       const canvas = document.createElement('canvas');
@@ -13383,7 +13414,6 @@ async function exportAnnualStatsImages() {
       canvas.height = H;
       const ctx = canvas.getContext('2d');
 
-      // 배경 & 테두리 프레임
       ctx.fillStyle = '#FAF8F5';
       ctx.fillRect(0, 0, W, H);
 
@@ -13393,7 +13423,6 @@ async function exportAnnualStatsImages() {
       ctx.stroke();
 
       if (page.isFirst) {
-        // 첫 장 타이틀 헤더
         ctx.fillStyle = accentMain;
         ctx.font = `700 22px ${fontBase}`;
         ctx.fillText(`MINGLE LOG · ${targetYear} ${isBook ? 'READING' : 'MEDIA'} RECAP`, PAD_X, 98);
@@ -13402,7 +13431,6 @@ async function exportAnnualStatsImages() {
         ctx.font = `800 50px ${fontBase}`;
         ctx.fillText(`${targetYear}년 연간 ${isBook ? '독서' : '감상'} 결산 ${isBook ? '📚' : '📺'}`, PAD_X, 162);
 
-        // 요약 필 박스
         ctx.fillStyle = '#FFFFFF';
         drawRoundedRectCanvas(ctx, PAD_X, 192, W - PAD_X * 2, 76, 22);
         ctx.fill();
@@ -13420,7 +13448,6 @@ async function exportAnnualStatsImages() {
         ctx.fillText(summaryText, W / 2, 239);
         ctx.textAlign = 'left';
       } else {
-        // 2페이지 이후 심플 헤더
         ctx.fillStyle = '#78716C';
         ctx.font = `700 24px ${fontBase}`;
         ctx.fillText(`MINGLE LOG · ${targetYear}년 연간 ${isBook ? '독서' : '감상'} 결산 (${pIdx + 1}/${pages.length})`, PAD_X, 112);
@@ -13433,7 +13460,6 @@ async function exportAnnualStatsImages() {
         ctx.stroke();
       }
 
-      // 블록 렌더링
       page.blocks.forEach(block => {
         if (block.type === 'monthHeader') {
           ctx.fillStyle = '#F5F5F4';
@@ -13444,7 +13470,6 @@ async function exportAnnualStatsImages() {
           ctx.font = `800 24px ${fontBase}`;
           ctx.fillText(block.label, PAD_X + 20, block.y + 34);
 
-          // 우측 권수 배지
           ctx.font = `700 20px ${fontBase}`;
           const badgeW = ctx.measureText(block.countText).width + 32;
           const badgeX = W - PAD_X - badgeW - 14;
@@ -13464,7 +13489,6 @@ async function exportAnnualStatsImages() {
             const cx = PAD_X + colIdx * (CARD_W + GAP_X);
             const cy = block.y;
 
-            // 카드 배경
             ctx.fillStyle = '#FFFFFF';
             drawRoundedRectCanvas(ctx, cx, cy, CARD_W, CARD_H, 20);
             ctx.fill();
@@ -13472,7 +13496,6 @@ async function exportAnnualStatsImages() {
             ctx.lineWidth = 2;
             ctx.stroke();
 
-            // 표지 영역
             const imgPad = 14;
             const imgX = cx + imgPad;
             const imgY = cy + imgPad;
@@ -13485,7 +13508,6 @@ async function exportAnnualStatsImages() {
 
             const loadedImg = imgMap[item.id];
             if (loadedImg && loadedImg.naturalWidth > 0) {
-              // 은은한 배경 채움 + 비율 유지 원본 표지
               ctx.fillStyle = '#F5F5F4';
               ctx.fillRect(imgX, imgY, imgW, imgH);
               const scale = Math.min(imgW / loadedImg.naturalWidth, imgH / loadedImg.naturalHeight);
@@ -13493,7 +13515,6 @@ async function exportAnnualStatsImages() {
               const drawH = loadedImg.naturalHeight * scale;
               ctx.drawImage(loadedImg, imgX + (imgW - drawW) / 2, imgY + (imgH - drawH) / 2, drawW, drawH);
             } else {
-              // 표지 미로드/없을 시 감성 파스텔 북커버 디자인
               const bgCol = pastelFallbacks[(colIdx + pIdx) % pastelFallbacks.length];
               ctx.fillStyle = bgCol;
               ctx.fillRect(imgX, imgY, imgW, imgH);
@@ -13509,12 +13530,10 @@ async function exportAnnualStatsImages() {
             }
             ctx.restore();
 
-            // 카드 하단 제목
             ctx.fillStyle = '#1C1917';
             ctx.font = `700 20px ${fontBase}`;
             ctx.fillText(fitTextCanvas(ctx, item.title, CARD_W - 28), cx + 14, cy + 272);
 
-            // 카드 하단 별점 & 날짜
             const rVal = parseFloat(item.rating) || 0;
             const subLeft = rVal > 0 ? `★ ${rVal.toFixed(1)}` : (isBook ? (item.author || '') : (item.category || ''));
             ctx.fillStyle = rVal > 0 ? '#D97706' : '#78716C';
@@ -13533,7 +13552,6 @@ async function exportAnnualStatsImages() {
         }
       });
 
-      // 푸터
       ctx.fillStyle = '#A8A29E';
       ctx.font = `600 18px ${fontBase}`;
       ctx.fillText('밍글로그 · Mingle Log', PAD_X, H - 52);
@@ -13541,22 +13559,51 @@ async function exportAnnualStatsImages() {
       ctx.fillText(`${pIdx + 1} / ${pages.length}`, W - PAD_X, H - 52);
       ctx.textAlign = 'left';
 
-      // PNG 다운로드 실행
-      const dataUrl = canvas.toDataURL('image/png');
-      const link = document.createElement('a');
-      link.href = dataUrl;
       const suffix = pages.length > 1 ? `_${pIdx + 1}` : '';
-      link.download = `${targetYear}_${isBook ? '독서결산' : '감상결산'}${suffix}.png`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-
-      if (pIdx < pages.length - 1) {
-        await new Promise(r => setTimeout(r, 450));
-      }
+      generated.push({
+        dataUrl: canvas.toDataURL('image/png'),
+        fileName: `${targetYear}_${isBook ? '독서결산' : '감상결산'}${suffix}.png`
+      });
     }
 
-    alert(`인스타 피드용 결산 이미지 ${pages.length}장이 저장되었어요! 📸`);
+    window._annualGeneratedImages = generated;
+
+    if (generated.length === 1) {
+      downloadAnnualSingleImage(0);
+      alert('인스타 피드용 결산 이미지 1장이 저장되었어요! 📸');
+      return;
+    }
+
+    let previewModal = document.getElementById('modalAnnualPreview');
+    if (!previewModal) {
+      previewModal = document.createElement('div');
+      previewModal.id = 'modalAnnualPreview';
+      document.body.appendChild(previewModal);
+    }
+
+    const btnColor = isBook ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-indigo-600 hover:bg-indigo-700';
+    previewModal.className = 'fixed inset-0 z-[95] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4';
+    previewModal.innerHTML = `
+      <div class="bg-white rounded-2xl p-4 max-w-sm w-full shadow-xl max-h-[90vh] overflow-y-auto no-scrollbar space-y-3">
+        <div class="flex items-center justify-between border-b border-stone-100 pb-2">
+          <h4 class="text-xs font-extrabold text-stone-800">📸 결산 이미지 저장 (${generated.length}장)</h4>
+          <button type="button" onclick="document.getElementById('modalAnnualPreview').classList.add('hidden')" class="bg-stone-100 hover:bg-rose-100 hover:text-rose-500 text-stone-500 px-2 py-1 rounded-lg text-[10px] font-bold">✕ 닫기</button>
+        </div>
+        <p class="text-[10px] text-stone-500 bg-stone-50 p-2 rounded-xl border border-stone-200/70">
+          💡 폰에서는 여러 장 동시 저장이 차단될 수 있어요. 아래 버튼을 눌러 <b>한 장씩</b> 저장하거나 이미지를 꾹 눌러 저장해 주세요!
+        </p>
+        <div class="space-y-4">
+          ${generated.map((g, i) => `
+            <div class="bg-stone-50 p-2.5 rounded-xl border border-stone-200 space-y-2">
+              <img src="${g.dataUrl}" class="w-full rounded-lg border border-stone-200 shadow-2xs">
+              <button type="button" onclick="downloadAnnualSingleImage(${i})" class="w-full py-2 ${btnColor} text-white font-bold text-xs rounded-xl shadow-2xs transition">
+                📥 ${i + 1}번 이미지 저장 (${i + 1}/${generated.length})
+              </button>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
   } catch (err) {
     console.error(err);
     alert('결산 이미지 생성 중 오류가 발생했어요.');
