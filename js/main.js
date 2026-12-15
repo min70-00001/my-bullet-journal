@@ -11039,16 +11039,41 @@ let currentBookCategoryFilter = '전체';
 let currentBookSubFilter = 'all';
 let currentBookTagFilter = '';
 
+function unwrapProxyUrl(url) {
+  let current = (url || '').trim();
+  let guard = 0;
+  while ((current.includes('wsrv.nl') || current.includes('googleusercontent.com/gadgets/proxy')) && guard < 6) {
+    try {
+      const normalized = current.replace(/^https?:\/\//i, 'https://');
+      const u = new URL(normalized);
+      const inner = u.searchParams.get('url');
+      if (inner && inner !== current) {
+        current = inner.trim();
+        guard++;
+        continue;
+      }
+    } catch (e) {}
+    break;
+  }
+  return current;
+}
+
 function normalizeCoverUrl(url) {
-  const clean = (url || '').trim();
+  let clean = unwrapProxyUrl(url);
   if (!clean) return '';
+
+  // 대문자 Https:// -> 소문자 https:// 보정
+  clean = clean.replace(/^https:\/\//i, 'https://').replace(/^http:\/\//i, 'http://');
+
+  // 네이버 블로그 직접 링크나 http:// 주소는 Google 이미지 프록시로 변환
   if (
     clean.startsWith('http://') ||
     clean.includes('blogfiles.naver.net') ||
     clean.includes('postfiles.naver.net')
   ) {
-    return `https://wsrv.nl/?url=${encodeURIComponent(clean)}`;
+    return `https://images1-focus-opensocial.googleusercontent.com/gadgets/proxy?container=focus&refresh=2592000&url=${encodeURIComponent(clean)}`;
   }
+
   return clean;
 }
 
@@ -11058,83 +11083,32 @@ function extractOriginalCoverUrl(url) {
 
 function handleCoverImgError(img) {
   if (!img) return;
-  const orig = img.dataset.origSrc || img.src;
-  if (!img.dataset.retriedProxy && orig && !orig.includes('wsrv.nl')) {
-    img.dataset.retriedProxy = '1';
+  const orig = unwrapProxyUrl(img.dataset.origSrc || img.src);
+  const step = parseInt(img.dataset.retryStep || '0', 10);
+
+  if (step === 0 && orig && !orig.includes('googleusercontent.com/gadgets/proxy')) {
+    img.dataset.retryStep = '1';
+    img.src = `https://images1-focus-opensocial.googleusercontent.com/gadgets/proxy?container=focus&refresh=2592000&url=${encodeURIComponent(orig)}`;
+    return;
+  }
+  if (step <= 1 && orig && !orig.includes('wsrv.nl')) {
+    img.dataset.retryStep = '2';
     img.src = `https://wsrv.nl/?url=${encodeURIComponent(orig)}`;
     return;
   }
+
   img.style.display = 'none';
+  if (img.id === 'bookPreviewCover') {
+    img.classList.add('hidden');
+    document.getElementById('bookPreviewIcon')?.classList.remove('hidden');
+    document.getElementById('bookPreviewText')?.classList.remove('hidden');
+  }
 }
 
 function getBookCoverUrl(b) {
   if (!b) return '';
   const raw = b.cover || b.coverUrl || b.thumbnail || b.image || '';
   return normalizeCoverUrl(raw);
-}
-
-function parseBookTags(tagStr) {
-  if (!tagStr) return [];
-  return String(tagStr)
-    .split(/[#,\s]+/)
-    .map(t => t.trim())
-    .filter(Boolean);
-}
-
-function formatBookPositionUnit(val, format) {
-  const raw = String(val || '').trim();
-  if (!raw) return '';
-  const isPercentType = format === '전자책' || format === '오디오북';
-  if (/^\d+(\.\d+)?$/.test(raw)) {
-    return isPercentType ? `${raw}%` : `p.${raw}`;
-  }
-  return raw;
-}
-
-function updateBookUnitPlaceholders() {
-  const format = document.getElementById('bookInputFormat')?.value || '전자책';
-  const isPercentType = format === '전자책' || format === '오디오북';
-  const ph = isPercentType ? '42%' : 'p.42';
-  document.querySelectorAll('.quote-page-input').forEach(inp => {
-    inp.placeholder = ph;
-    if (inp.value.trim()) {
-      inp.value = formatBookPositionUnit(inp.value, format);
-    }
-  });
-}
-
-function onBookQuotePosBlur(inputEl) {
-  const format = document.getElementById('bookInputFormat')?.value || '전자책';
-  inputEl.value = formatBookPositionUnit(inputEl.value, format);
-}
-
-function calcBookProgressPercent(b) {
-  if (!b || b.status !== 'reading') return 0;
-  const logs = Array.isArray(b.history) ? b.history : [];
-  if (logs.length === 0) return 0;
-
-  const isPercentType = b.format === '전자책' || b.format === '오디오북';
-  for (let i = 0; i < logs.length; i++) {
-    const amt = String(logs[i].amount || '').trim();
-    if (!amt) continue;
-    if (amt.includes('%')) {
-      const m = amt.match(/(\d+(?:\.\d+)?)\s*%/g);
-      if (m && m.length > 0) {
-        const lastNum = parseFloat(m[m.length - 1]);
-        if (!isNaN(lastNum)) return Math.min(100, Math.max(0, Math.round(lastNum)));
-      }
-    } else if (!isPercentType && parseInt(b.totalPage, 10) > 0) {
-      const nums = amt.match(/\d+/g);
-      if (nums && nums.length > 0) {
-        const currentP = parseInt(nums[nums.length - 1], 10);
-        const totalP = parseInt(b.totalPage, 10);
-        if (currentP > 0 && totalP > 0) {
-          return Math.min(100, Math.max(0, Math.round((currentP / totalP) * 100)));
-        }
-      }
-    }
-  }
-  return 0;
 }
 
 function previewBookCoverFromUrl(url) {
@@ -11145,8 +11119,8 @@ function previewBookCoverFromUrl(url) {
   if (!coverImg) return;
 
   coverImg.setAttribute('referrerpolicy', 'no-referrer');
-  coverImg.dataset.origSrc = clean;
-  delete coverImg.dataset.retriedProxy;
+  coverImg.dataset.origSrc = unwrapProxyUrl(clean);
+  coverImg.dataset.retryStep = '0';
   coverImg.onerror = function() { handleCoverImgError(this); };
 
   if (clean) {
@@ -11157,6 +11131,7 @@ function previewBookCoverFromUrl(url) {
     if (text) text.classList.add('hidden');
   } else {
     coverImg.src = '';
+    coverImg.style.display = 'none';
     coverImg.classList.add('hidden');
     if (icon) icon.classList.remove('hidden');
     if (text) text.classList.remove('hidden');
@@ -11227,6 +11202,22 @@ function renderBookShelf() {
 
   const books = getBooksMaster();
 
+        let healed = false;
+  books.forEach(b => {
+    const raw = b.cover || b.coverUrl || '';
+    if (raw && (raw.includes('wsrv.nl') || raw.startsWith('Https://'))) {
+      const fixed = normalizeCoverUrl(unwrapProxyUrl(raw));
+      if (fixed && fixed !== raw) {
+        b.cover = fixed;
+        b.coverUrl = fixed;
+        healed = true;
+      }
+    }
+  });
+  if (healed && db) {
+    db.collection('drawer_book').doc('master').set({ books }).catch(console.error);
+  }
+      
   // 📊 독서 책장 상단 미니 통계 계산
   const thisYear = currentDate.slice(0, 4);
   const thisMonth = currentDate.slice(0, 7);
