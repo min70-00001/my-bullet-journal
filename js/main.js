@@ -11800,11 +11800,11 @@ function renderMediaShelf() {
     }
   });
 
-const ratedItems = items.filter(i => (i.status === 'completed' || i.status === 'stopped') && parseFloat(i.rating) > 0);
+  const ratedItems = items.filter(i => (i.status === 'completed' || i.status === 'stopped') && parseFloat(i.rating) > 0);
   const avgRating = ratedItems.length > 0
     ? (ratedItems.reduce((acc, cur) => acc + parseFloat(cur.rating), 0) / ratedItems.length).toFixed(1)
     : '0.0';
-      
+
   const elYear = document.getElementById('mediaStatCompletedYear');
   const elMonth = document.getElementById('mediaStatLogsMonth');
   const elAvg = document.getElementById('mediaStatAvgRating');
@@ -11864,16 +11864,6 @@ const ratedItems = items.filter(i => (i.status === 'completed' || i.status === '
     const sig = signalIcons[item.signal] || '';
     const isFinished = item.status === 'completed' || item.status === 'stopped';
     const ratingVal = isFinished ? (parseFloat(item.rating) || 0) : 0;
-        <div class="flex items-center justify-between text-[10px]">
-            <span>
-              ${isFinished
-                ? (ratingVal > 0 ? `<span class="text-amber-500 font-medium">${getRatingStars(ratingVal)} ${ratingVal.toFixed(1)}</span>` : '<span class="text-stone-300">별점 미등록</span>')
-                : ''}
-            </span>
-            ${latestLog
-              ? `<span class="text-indigo-700 bg-indigo-50 px-1.5 py-0.2 rounded font-semibold truncate max-w-[115px]">최근: ${latestLog.episode}</span>`
-              : (item.wishMemo ? `<span class="text-stone-400 truncate max-w-[115px]">💡 ${item.wishMemo}</span>` : '')}
-          </div>
     const rewatchBadge = item.rewatch === 'ongoing'
       ? `<span class="text-[9px] bg-teal-50 text-teal-700 border border-teal-200 px-1 rounded font-bold">🔄상시</span>`
       : (parseInt(item.rewatch, 10) >= 2
@@ -11919,7 +11909,11 @@ const ratedItems = items.filter(i => (i.status === 'completed' || i.status === '
           </div>
           ${tagsInlineHtml}
           <div class="flex items-center justify-between text-[10px]">
-            <span class="text-amber-500 font-medium">${ratingVal > 0 ? getRatingStars(ratingVal) + ' ' + ratingVal.toFixed(1) : '<span class="text-stone-300">별점 미등록</span>'}</span>
+            <span>
+              ${isFinished
+                ? (ratingVal > 0 ? `<span class="text-amber-500 font-medium">${getRatingStars(ratingVal)} ${ratingVal.toFixed(1)}</span>` : '<span class="text-stone-300">별점 미등록</span>')
+                : ''}
+            </span>
             ${latestLog
               ? `<span class="text-indigo-700 bg-indigo-50 px-1.5 py-0.2 rounded font-semibold truncate max-w-[115px]">최근: ${latestLog.episode}</span>`
               : (item.wishMemo ? `<span class="text-stone-400 truncate max-w-[115px]">💡 ${item.wishMemo}</span>` : '')}
@@ -11960,7 +11954,8 @@ function openMediaModal(editId = null) {
     document.getElementById('mediaInputStartDate').value = item.startDate || '';
     document.getElementById('mediaInputEndDate').value = item.endDate || '';
     document.getElementById('mediaInputSignal').value = item.signal || 'none';
-    document.getElementById('mediaInputRating').value = String(item.rating ?? '0');
+    const isFin = item.status === 'completed' || item.status === 'stopped';
+    document.getElementById('mediaInputRating').value = isFin ? String(item.rating ?? '0') : '0';
     document.getElementById('mediaInputWishMemo').value = item.wishMemo || '';
     document.getElementById('mediaInputTags').value = item.tags || '';
 
@@ -12044,6 +12039,10 @@ function saveMediaMaster() {
   let cover = document.getElementById('mediaCoverUrl').value.trim();
   if (!cover && linkUrl) cover = extractYoutubeThumbnail(linkUrl);
 
+  const statusVal = document.getElementById('mediaInputStatus').value;
+  const rawRating = document.getElementById('mediaInputRating').value;
+  const finalRating = (statusVal === 'completed' || statusVal === 'stopped') ? rawRating : '0';
+
   const editId = document.getElementById('mediaEditId').value;
   const items = [...(window.mingleMediaList || [])];
 
@@ -12053,12 +12052,12 @@ function saveMediaMaster() {
     cover,
     category: document.getElementById('mediaInputCategory').value,
     platform: document.getElementById('mediaInputPlatform').value,
-    status: document.getElementById('mediaInputStatus').value,
+    status: statusVal,
     rewatch: document.getElementById('mediaInputRewatch').value,
     startDate: document.getElementById('mediaInputStartDate').value,
     endDate: document.getElementById('mediaInputEndDate').value,
     signal: document.getElementById('mediaInputSignal').value,
-    rating: document.getElementById('mediaInputRating').value,
+    rating: finalRating,
     wishMemo: document.getElementById('mediaInputWishMemo').value.trim(),
     tags: document.getElementById('mediaInputTags').value.trim(),
     review: document.getElementById('mediaInputReview').value.trim(),
@@ -12157,6 +12156,7 @@ function openMediaViewModal(id) {
   const ratingVal = isFinished ? (parseFloat(item.rating) || 0) : 0;
   const isYt = isYoutubeMedia(item);
   const coverSrc = formatMediaCoverUrl(item.cover);
+  const tags = parseMediaTags(item.tags);
 
   const headerHtml = isYt ? `
       <div class="pt-8 pb-3 border-b border-stone-100 space-y-2.5">
@@ -12215,18 +12215,18 @@ function openMediaViewModal(id) {
       ${headerHtml}
 
       <!-- 위시 메모 / 클릭 가능한 태그 / 전체 평 -->
-      ${item.wishMemo || item.tags || item.review ? `
+      ${item.wishMemo || tags.length > 0 || item.review ? `
         <div class="bg-stone-50 border border-stone-100 p-3 rounded-xl space-y-2 text-xs">
           ${item.wishMemo ? `<p class="text-[11px] text-stone-600 font-medium">💡 ${item.wishMemo}</p>` : ''}
-          ${parseMediaTags(item.tags).length > 0 ? `
+          ${tags.length > 0 ? `
             <div class="flex flex-wrap gap-1.5">
-              ${parseMediaTags(item.tags).map(t => `<button type="button" onclick="filterMediaByTag('${t.replace(/'/g, "\\'")}')" class="text-[10px] bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/80 px-2 py-0.5 rounded-full font-bold transition">#${t}</button>`).join('')}
+              ${tags.map(t => `<button type="button" onclick="filterMediaByTag('${t.replace(/'/g, "\\'")}')" class="text-[10px] bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/80 px-2 py-0.5 rounded-full font-bold transition">#${t}</button>`).join('')}
             </div>
           ` : ''}
           ${item.review ? `<p class="text-[11px] text-stone-700 leading-relaxed whitespace-pre-wrap pt-1.5 border-t border-stone-200/60">${item.review}</p>` : ''}
         </div>
       ` : ''}
-      
+
       <!-- 회차별 로그 타임라인 & 토글 버튼 -->
       <div class="space-y-2">
         <div class="flex items-center justify-between">
