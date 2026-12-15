@@ -10884,7 +10884,7 @@ renderDayRoutineTodos = function() {
 };
 
 // =========================================================================
-// 📺 콘텐츠보관함 · 📚 책장 표지 URL 수정 · ✨ 오늘 위젯 & 달력 통합 동기화
+// 📺 콘텐츠 보관함 · 📚 책장 표지 URL 수정 · ✨ 오늘 위젯 & 달력 통합 동기화
 // =========================================================================
 
 window.mingleMediaList = [];
@@ -10994,7 +10994,7 @@ changeCalMonth = function(delta) {
 };
 
 // -------------------------------------------------------------------------
-// 2. 서랍장 네비게이션 확장 ('media' 콘텐츠보관함 추가)
+// 2. 서랍장 네비게이션 확장 ('media' 콘텐츠 보관함 추가)
 // -------------------------------------------------------------------------
 const _origEnterDrawerSubMedia = typeof enterDrawerSub === 'function' ? enterDrawerSub : function(){};
 enterDrawerSub = function(type) {
@@ -11003,7 +11003,7 @@ enterDrawerSub = function(type) {
   const mediaMod = document.getElementById('drawerMediaModule');
 
   if (type === 'media') {
-    if (titleElem) titleElem.textContent = '📺 콘텐츠보관함';
+    if (titleElem) titleElem.textContent = '📺 콘텐츠 보관함';
     ['note', 'budget', 'book', 'knit'].forEach(t => {
       const m = document.getElementById(`drawer${t.charAt(0).toUpperCase() + t.slice(1)}Module`);
       if (m) { m.classList.add('hidden'); m.style.display = 'none'; }
@@ -11017,7 +11017,7 @@ enterDrawerSub = function(type) {
     mediaMod.classList.add('hidden');
     mediaMod.style.display = 'none';
   }
-};
+ };
 
 const _origBackToDrawerHubMedia = typeof backToDrawerHub === 'function' ? backToDrawerHub : function(){};
 backToDrawerHub = function() {
@@ -11146,12 +11146,26 @@ function addBookQuoteField(pageVal = '', textVal = '') {
 }
 
 // -------------------------------------------------------------------------
-// 4. 유튜브 썸네일 자동 추출 & 포스터 미리보기
+// 4. 유튜브 썸네일 자동 추출 & 포스터 비율 자동 미리보기
 // -------------------------------------------------------------------------
+function isYoutubeMedia(itemOrUrl, category = '', platform = '') {
+  if (typeof itemOrUrl === 'object' && itemOrUrl !== null) {
+    const u = (itemOrUrl.cover || itemOrUrl.linkUrl || '').toLowerCase();
+    return itemOrUrl.category === '유튜브' || itemOrUrl.platform === '유튜브' || u.includes('youtube.com') || u.includes('youtu.be') || u.includes('img.youtube.com');
+  }
+  const u = String(itemOrUrl || '').toLowerCase();
+  return category === '유튜브' || platform === '유튜브' || u.includes('youtube.com') || u.includes('youtu.be') || u.includes('img.youtube.com');
+}
+
+function formatMediaCoverUrl(url) {
+  if (!url) return '';
+  return String(url).replace('/hqdefault.jpg', '/mqdefault.jpg');
+}
+
 function extractYoutubeThumbnail(url) {
   if (!url) return '';
   const match = url.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/|v\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
-  return match && match[1] ? `https://img.youtube.com/vi/${match[1]}/hqdefault.jpg` : '';
+  return match && match[1] ? `https://img.youtube.com/vi/${match[1]}/mqdefault.jpg` : '';
 }
 
 function onMediaLinkInput(url) {
@@ -11160,20 +11174,32 @@ function onMediaLinkInput(url) {
     const coverInput = document.getElementById('mediaCoverUrl');
     const catSelect = document.getElementById('mediaInputCategory');
     const platSelect = document.getElementById('mediaInputPlatform');
-    if (coverInput && !coverInput.value.trim()) {
+    if (catSelect) catSelect.value = '유튜브';
+    if (platSelect) platSelect.value = '유튜브';
+    if (coverInput && (!coverInput.value.trim() || coverInput.value.includes('img.youtube.com'))) {
       coverInput.value = ytThumb;
       previewMediaCoverFromUrl(ytThumb);
     }
-    if (catSelect) catSelect.value = '유튜브';
-    if (platSelect) platSelect.value = '유튜브';
   }
 }
 
 function previewMediaCoverFromUrl(url) {
-  const clean = (url || '').trim();
+  const clean = formatMediaCoverUrl((url || '').trim());
   const img = document.getElementById('mediaPreviewCover');
   const icon = document.getElementById('mediaPreviewIcon');
   if (!img) return;
+
+  const box = img.parentElement;
+  const cat = document.getElementById('mediaInputCategory')?.value || '';
+  const plat = document.getElementById('mediaInputPlatform')?.value || '';
+  const isYt = isYoutubeMedia(clean, cat, plat);
+
+  if (box) {
+    box.className = isYt
+      ? 'w-24 h-14 rounded-lg border border-stone-200 shadow-2xs shrink-0 overflow-hidden bg-stone-100 flex flex-col items-center justify-center text-stone-400 transition-all'
+      : 'w-14 h-20 rounded-lg border border-stone-200 shadow-2xs shrink-0 overflow-hidden bg-stone-100 flex flex-col items-center justify-center text-stone-400 transition-all';
+  }
+
   if (clean) {
     img.src = clean;
     img.classList.remove('hidden');
@@ -11181,7 +11207,10 @@ function previewMediaCoverFromUrl(url) {
   } else {
     img.src = '';
     img.classList.add('hidden');
-    if (icon) icon.classList.remove('hidden');
+    if (icon) {
+      icon.innerText = isYt ? '▶️' : '🎬';
+      icon.classList.remove('hidden');
+    }
   }
 }
 
@@ -11269,13 +11298,18 @@ function renderMediaShelf() {
     const rewatchBadge = parseInt(item.rewatch, 10) >= 2
       ? `<span class="text-[9px] bg-purple-50 text-purple-700 border border-purple-200 px-1 rounded font-bold">🔁${item.rewatch}회차</span>`
       : '';
+    const isYt = isYoutubeMedia(item);
+    const coverSrc = formatMediaCoverUrl(item.cover);
+    const thumbBoxClass = isYt
+      ? 'w-24 aspect-video rounded-md border border-stone-200 bg-stone-100 shrink-0 overflow-hidden flex items-center justify-center self-center'
+      : 'w-12 h-16 rounded-md border border-stone-200 bg-stone-100 shrink-0 overflow-hidden flex items-center justify-center';
 
     return `
       <div onclick="openMediaViewModal('${item.id}')" class="p-3 bg-white rounded-xl border border-stone-200 shadow-2xs hover:border-indigo-300 transition-all cursor-pointer flex gap-3">
-        <div class="w-12 h-16 rounded-md border border-stone-200 bg-stone-100 shrink-0 overflow-hidden flex items-center justify-center">
-          ${item.cover
-            ? `<img src="${item.cover}" class="w-full h-full object-cover" onerror="this.style.display='none'">`
-            : `<span class="text-lg">🎬</span>`}
+        <div class="${thumbBoxClass}">
+          ${coverSrc
+            ? `<img src="${coverSrc}" class="w-full h-full object-cover" onerror="this.style.display='none'">`
+            : `<span class="text-lg">${isYt ? '▶️' : '🎬'}</span>`}
         </div>
         <div class="flex-1 min-w-0 flex flex-col justify-between">
           <div>
@@ -11513,20 +11547,35 @@ function openMediaViewModal(id) {
   `).join('') : '';
 
   const ratingVal = parseFloat(item.rating) || 0;
+  const isYt = isYoutubeMedia(item);
+  const coverSrc = formatMediaCoverUrl(item.cover);
 
-  modalEl.className = 'fixed inset-0 z-[80] bg-black/40 backdrop-blur-xs flex items-center justify-center p-4';
-  modalEl.innerHTML = `
-    <div class="bg-white rounded-2xl p-5 max-w-sm w-full shadow-xl max-h-[88vh] overflow-y-auto no-scrollbar flex flex-col relative space-y-3.5">
-      <!-- 상단 버튼 -->
-      <div class="absolute top-4 right-4 flex gap-1.5">
-        <button type="button" onclick="openMediaEditFromView('${item.id}')" class="bg-stone-100 hover:bg-stone-200 text-stone-600 px-2 py-1.5 rounded-lg text-[10px] font-bold transition">✏️ 수정</button>
-        <button type="button" onclick="document.getElementById('modalMediaViewOnly').classList.add('hidden')" class="bg-stone-100 hover:bg-rose-100 hover:text-rose-500 text-stone-500 px-2 py-1.5 rounded-lg text-[10px] font-bold transition">✕ 닫기</button>
+  const headerHtml = isYt ? `
+      <div class="pt-8 pb-3 border-b border-stone-100 space-y-2.5">
+        ${coverSrc ? `
+          <div class="w-full aspect-video rounded-xl border border-stone-200 shadow-xs overflow-hidden bg-stone-100">
+            <img src="${coverSrc}" class="w-full h-full object-cover">
+          </div>
+        ` : ''}
+        <div class="space-y-1.5">
+          <div class="flex flex-wrap gap-1">
+            ${statusBadges[item.status] || ''}
+            ${signalMap[item.signal] || ''}
+            <span class="bg-stone-100 text-stone-600 px-1.5 py-0.5 rounded text-[10px] font-medium">${item.category}</span>
+            <span class="bg-rose-50 text-rose-700 px-1.5 py-0.5 rounded text-[10px] font-bold">${item.platform}</span>
+            ${parseInt(item.rewatch, 10) >= 2 ? `<span class="bg-purple-50 text-purple-700 px-1.5 py-0.5 rounded text-[10px] font-bold">🔁${item.rewatch}회차</span>` : ''}
+          </div>
+          <h4 class="font-bold text-sm text-stone-800 leading-snug break-words">${item.title}</h4>
+          <div class="flex items-center justify-between pt-0.5">
+            <div>${ratingVal > 0 ? `<span class="text-[11px] text-amber-500 font-bold">${getRatingStars(ratingVal)} <span class="text-stone-400">${ratingVal.toFixed(1)}</span></span>` : ''}</div>
+            ${item.linkUrl ? `<a href="${item.linkUrl}" target="_blank" rel="noopener noreferrer" class="inline-block text-[10px] bg-stone-800 text-white px-2.5 py-1 rounded-lg font-bold hover:bg-stone-900">🔗 보러가기 ↗</a>` : ''}
+          </div>
+        </div>
       </div>
-
-      <!-- 작품 헤더 -->
+  ` : `
       <div class="flex gap-3.5 items-start pt-8 pb-3 border-b border-stone-100">
         <div class="w-20 h-28 rounded-lg border border-stone-200 shadow-sm shrink-0 overflow-hidden bg-stone-100 flex items-center justify-center">
-          ${item.cover ? `<img src="${item.cover}" class="w-full h-full object-cover">` : `<span class="text-2xl">🎬</span>`}
+          ${coverSrc ? `<img src="${coverSrc}" class="w-full h-full object-cover">` : `<span class="text-2xl">🎬</span>`}
         </div>
         <div class="flex-1 space-y-1.5 min-w-0">
           <div class="flex flex-wrap gap-1">
@@ -11543,6 +11592,19 @@ function openMediaViewModal(id) {
           ${item.linkUrl ? `<a href="${item.linkUrl}" target="_blank" rel="noopener noreferrer" class="inline-block text-[10px] bg-stone-800 text-white px-2.5 py-1 rounded-lg font-bold mt-1 hover:bg-stone-900">🔗 보러가기 ↗</a>` : ''}
         </div>
       </div>
+  `;
+
+  modalEl.className = 'fixed inset-0 z-[80] bg-black/40 backdrop-blur-xs flex items-center justify-center p-4';
+  modalEl.innerHTML = `
+    <div class="bg-white rounded-2xl p-5 max-w-sm w-full shadow-xl max-h-[88vh] overflow-y-auto no-scrollbar flex flex-col relative space-y-3.5">
+      <!-- 상단 버튼 -->
+      <div class="absolute top-4 right-4 flex gap-1.5">
+        <button type="button" onclick="openMediaEditFromView('${item.id}')" class="bg-stone-100 hover:bg-stone-200 text-stone-600 px-2 py-1.5 rounded-lg text-[10px] font-bold transition">✏️ 수정</button>
+        <button type="button" onclick="document.getElementById('modalMediaViewOnly').classList.add('hidden')" class="bg-stone-100 hover:bg-rose-100 hover:text-rose-500 text-stone-500 px-2 py-1.5 rounded-lg text-[10px] font-bold transition">✕ 닫기</button>
+      </div>
+
+      <!-- 작품 헤더 -->
+      ${headerHtml}
 
       <!-- 위시 메모 / 태그 / 전체 평 -->
       ${item.wishMemo || item.tags || item.review ? `
