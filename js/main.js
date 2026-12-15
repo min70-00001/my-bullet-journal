@@ -11033,8 +11033,24 @@ backToDrawerHub = function() {
 };
 
 // -------------------------------------------------------------------------
-// 3. 독서 책장: 표지 URL 상시 수정 & 미리보기 지원
+// 3. 독서 책장: 통계 · 태그 모아보기 · 표지 복구 · 감상/수정 모달 통일
 // -------------------------------------------------------------------------
+let currentBookCategoryFilter = '전체';
+let currentBookTagFilter = '';
+
+function getBookCoverUrl(b) {
+  if (!b) return '';
+  return (b.cover || b.coverUrl || b.thumbnail || b.image || '').trim();
+}
+
+function parseBookTags(tagStr) {
+  if (!tagStr) return [];
+  return String(tagStr)
+    .split(/[#,\s]+/)
+    .map(t => t.trim())
+    .filter(Boolean);
+}
+
 function previewBookCoverFromUrl(url) {
   const clean = (url || '').trim();
   const coverImg = document.getElementById('bookPreviewCover');
@@ -11042,6 +11058,7 @@ function previewBookCoverFromUrl(url) {
   const text = document.getElementById('bookPreviewText');
   if (!coverImg) return;
 
+  coverImg.setAttribute('referrerpolicy', 'no-referrer');
   if (clean) {
     coverImg.src = clean;
     coverImg.classList.remove('hidden');
@@ -11061,36 +11078,427 @@ function getBooksMaster() {
 
 function saveBooksMaster(data) {
   window.mingleBooksCache = data;
-  if (typeof renderBookShelf === 'function') renderBookShelf();
+  renderBookShelf();
   refreshTodayLogTargetOptions();
   if (db) {
     db.collection('drawer_book').doc('master').set({ books: data }).catch(console.error);
   }
 }
 
-function openBookEditModal(id) {
+function filterBookCategory(cat) {
+  currentBookCategoryFilter = cat || '전체';
+  document.querySelectorAll('#drawerBookModule button[onclick^="filterBookCategory"]').forEach(btn => {
+    const isMatch = (btn.getAttribute('onclick') || '').includes(`'${currentBookCategoryFilter}'`);
+    btn.className = isMatch
+      ? 'px-2.5 py-1 rounded-full bg-stone-800 text-white font-bold whitespace-nowrap shrink-0'
+      : 'px-2.5 py-1 rounded-full bg-stone-100 text-stone-600 font-medium whitespace-nowrap shrink-0';
+  });
+  renderBookShelf();
+}
+
+function filterBookByTag(tag) {
+  currentBookTagFilter = tag || '';
+  document.getElementById('modalBookViewOnly')?.classList.add('hidden');
+  renderBookShelf();
+}
+
+function clearBookTagFilter() {
+  currentBookTagFilter = '';
+  renderBookShelf();
+}
+
+function renderBookShelf() {
+  const container = document.getElementById('bookShelfList');
+  if (!container) return;
+
   const books = getBooksMaster();
-  const b = books.find(item => String(item.id) === String(id));
+
+  // 📊 독서 책장 상단 미니 통계 계산
+  const thisYear = currentDate.slice(0, 4);
+  const thisMonth = currentDate.slice(0, 7);
+  const completedThisYear = books.filter(b => b.status === 'completed' && (!b.endDate || b.endDate.startsWith(thisYear))).length;
+
+  let monthLogsCount = 0;
+  books.forEach(b => {
+    const logsInMonth = (b.history || []).filter(h => h.date && h.date.startsWith(thisMonth)).length;
+    if (logsInMonth > 0) {
+      monthLogsCount += logsInMonth;
+    } else if (b.status !== 'wish' && ((b.endDate && b.endDate.startsWith(thisMonth)) || (b.startDate && b.startDate.startsWith(thisMonth)))) {
+      monthLogsCount += 1;
+    }
+  });
+
+  const ratedBooks = books.filter(b => parseFloat(b.rating) > 0);
+  const avgRating = ratedBooks.length > 0
+    ? (ratedBooks.reduce((acc, cur) => acc + parseFloat(cur.rating), 0) / ratedBooks.length).toFixed(1)
+    : '0.0';
+
+  const elYear = document.getElementById('bookStatCompletedYear');
+  const elMonth = document.getElementById('bookStatLogsMonth');
+  const elAvg = document.getElementById('bookStatAvgRating');
+  if (elYear) elYear.innerText = `${completedThisYear}편`;
+  if (elMonth) elMonth.innerText = `${monthLogsCount}회`;
+  if (elAvg) elAvg.innerText = `⭐ ${avgRating}`;
+
+  // 카테고리 & 태그 필터 적용
+  const filtered = books.filter(b => {
+    const matchCat = currentBookCategoryFilter === '전체' || currentBookCategoryFilter === 'all' || (b.category || '소설·문학') === currentBookCategoryFilter;
+    const matchTag = !currentBookTagFilter || parseBookTags(b.tags).includes(currentBookTagFilter);
+    return matchCat && matchTag;
+  });
+
+  // 🏷️ 활성 태그 필터 배너
+  let tagBar = document.getElementById('bookActiveTagBar');
+  if (!tagBar && container.parentElement) {
+    tagBar = document.createElement('div');
+    tagBar.id = 'bookActiveTagBar';
+    container.parentElement.insertBefore(tagBar, container);
+  }
+  if (tagBar) {
+    if (currentBookTagFilter) {
+      tagBar.className = 'flex items-center justify-between bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-1.5 text-[11px]';
+      tagBar.innerHTML = `
+        <span class="font-bold text-emerald-800">🏷️ #${currentBookTagFilter} 모아보기 <span class="font-normal text-emerald-600">(${filtered.length}권)</span></span>
+        <button type="button" onclick="clearBookTagFilter()" class="text-[10px] bg-white text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-lg font-bold hover:bg-emerald-100">✕ 해제</button>
+      `;
+    } else {
+      tagBar.className = 'hidden';
+      tagBar.innerHTML = '';
+    }
+  }
+
+  if (filtered.length === 0) {
+    container.innerHTML = `
+      <div class="bg-stone-50 rounded-xl p-6 text-center text-stone-400 text-xs border border-stone-200">
+        <p>${currentBookTagFilter ? `#${currentBookTagFilter} 태그가 달린 책이 없어요 🏷️` : '등록된 도서가 없어요 📚'}</p>
+        <p class="text-[10px] mt-1">${currentBookTagFilter ? '상단 [✕ 해제]를 누르면 전체 책장으로 돌아갑니다.' : '[+ 도서 등록]을 눌러 읽은 책을 추가해보세요!'}</p>
+      </div>
+    `;
+    return;
+  }
+
+  const statusBadges = {
+    wish: '<span class="bg-stone-100 text-stone-600 border border-stone-200 text-[9px] px-1.5 py-0.2 rounded font-bold shrink-0">읽을 책 👀</span>',
+    reading: '<span class="bg-emerald-50 text-emerald-800 border border-emerald-200 text-[9px] px-1.5 py-0.2 rounded font-bold shrink-0">읽는 중 📖</span>',
+    completed: '<span class="bg-amber-50 text-amber-900 border border-amber-200 text-[9px] px-1.5 py-0.2 rounded font-bold shrink-0">완독 🏆</span>',
+    stopped: '<span class="bg-rose-50 text-rose-800 border border-rose-200 text-[9px] px-1.5 py-0.2 rounded font-bold shrink-0">보류·중단</span>'
+  };
+
+  container.innerHTML = filtered.map(b => {
+    const coverSrc = getBookCoverUrl(b);
+    const latestLog = (b.history && b.history.length > 0) ? b.history[0] : null;
+    const ratingVal = parseFloat(b.rating) || 0;
+    const rereadBadge = parseInt(b.reread, 10) >= 2
+      ? `<span class="text-[9px] bg-purple-50 text-purple-700 border border-purple-200 px-1 rounded font-bold">🔁${b.reread}회독</span>`
+      : '';
+
+    let dateText = '';
+    if (b.startDate && b.endDate && b.startDate !== b.endDate) {
+      dateText = `${b.startDate} ~ ${b.endDate}`;
+    } else if (b.endDate) {
+      dateText = b.endDate;
+    } else if (b.startDate) {
+      dateText = `${b.startDate}${b.status === 'reading' ? '~' : ''}`;
+    } else if (latestLog && latestLog.date) {
+      dateText = latestLog.date;
+    }
+
+    const tags = parseBookTags(b.tags);
+    const tagsInlineHtml = tags.length > 0
+      ? `<div class="flex flex-wrap gap-1 mt-0.5">${tags.map(t => `<button type="button" onclick="event.stopPropagation(); filterBookByTag('${t.replace(/'/g, "\\'")}')" class="text-[9px] text-emerald-700 bg-emerald-50/80 hover:bg-emerald-100 px-1.5 py-0.2 rounded font-bold transition">#${t}</button>`).join('')}</div>`
+      : '';
+
+    return `
+      <div onclick="openBookViewModal('${b.id}')" class="p-3 bg-white rounded-xl border border-stone-200 shadow-2xs hover:border-emerald-300 transition-all cursor-pointer flex items-center gap-3">
+        <div class="w-16 h-16 rounded-lg border border-stone-200 bg-stone-100 shrink-0 overflow-hidden relative flex items-center justify-center">
+          ${coverSrc
+            ? `<img src="${coverSrc}" referrerpolicy="no-referrer" class="absolute inset-0 w-full h-full object-cover blur-[3px] opacity-35 scale-110 pointer-events-none" onerror="this.style.display='none'">
+               <img src="${coverSrc}" referrerpolicy="no-referrer" class="relative z-10 w-full h-full object-contain" onerror="this.style.display='none'">`
+            : `<span class="text-lg">📖</span>`}
+        </div>
+        <div class="flex-1 min-w-0 flex flex-col justify-between gap-1">
+          <div class="flex items-center justify-between gap-1">
+            <h4 class="font-bold text-xs text-stone-800 truncate">${b.title}</h4>
+            ${statusBadges[b.status] || statusBadges.reading}
+          </div>
+          <div class="flex items-center gap-1 flex-wrap text-[10px] text-stone-500">
+            ${b.category ? `<span class="bg-stone-100 px-1.5 py-0.2 rounded font-medium">${b.category}</span>` : ''}
+            ${b.author ? `<span class="text-stone-500 truncate max-w-[110px]">${b.author}</span>` : ''}
+            ${rereadBadge}
+            ${dateText ? `<span class="text-[9px] text-stone-400 font-mono ml-0.5">📅 ${dateText}</span>` : ''}
+          </div>
+          ${tagsInlineHtml}
+          <div class="flex items-center justify-between text-[10px]">
+            <span class="text-amber-500 font-medium">${ratingVal > 0 ? getRatingStars(ratingVal) + ' ' + ratingVal.toFixed(1) : '<span class="text-stone-300">별점 미등록</span>'}</span>
+            ${latestLog
+              ? `<span class="text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded font-semibold truncate max-w-[115px]">최근: ${latestLog.amount || '독서'}</span>`
+              : (b.totalPage ? `<span class="text-stone-400 font-mono">${b.totalPage}p</span>` : '')}
+          </div>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+// 📖 독서 책장: 감상 전용 모달 (콘텐츠 보관함과 디자인 통일)
+function toggleBookQuickLogForm() {
+  const form = document.getElementById('bookQuickLogForm');
+  if (form) form.classList.toggle('hidden');
+}
+
+function openBookViewModal(id) {
+  const b = getBooksMaster().find(item => String(item.id) === String(id));
+  if (!b) return;
+
+  let modalEl = document.getElementById('modalBookViewOnly');
+  if (!modalEl) {
+    modalEl = document.createElement('div');
+    modalEl.id = 'modalBookViewOnly';
+    document.body.appendChild(modalEl);
+  }
+
+  const statusBadges = {
+    wish: '<span class="bg-stone-100 text-stone-600 border border-stone-200 text-[10px] px-2 py-0.5 rounded font-bold">👀 읽을 책</span>',
+    reading: '<span class="bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] px-2 py-0.5 rounded font-bold">📖 읽는 중</span>',
+    completed: '<span class="bg-amber-50 text-amber-900 border border-amber-200 text-[10px] px-2 py-0.5 rounded font-bold">🏆 완독</span>',
+    stopped: '<span class="bg-rose-50 text-rose-800 border border-rose-200 text-[10px] px-2 py-0.5 rounded font-bold">⏸️ 보류·중단</span>'
+  };
+
+  const logs = b.history || [];
+  const logsHtml = logs.length > 0 ? logs.map((l, idx) => `
+    <div class="p-2.5 bg-white rounded-xl border border-emerald-100/80 space-y-1">
+      <div class="flex items-center justify-between text-[10px]">
+        <div class="flex items-center gap-1.5">
+          <span class="font-mono text-stone-400">${l.date || ''}</span>
+          <span class="font-bold text-emerald-800 bg-emerald-50 px-1.5 py-0.2 rounded">${l.amount || '독서'}</span>
+          ${l.timeRange ? `<span class="text-stone-400 font-mono">⏱️ ${l.timeRange}</span>` : ''}
+        </div>
+        <button type="button" onclick="deleteBookReadingLog('${b.id}', ${idx})" class="text-stone-300 hover:text-rose-500 text-xs">✕</button>
+      </div>
+      ${l.note ? `<p class="text-[11px] text-stone-700 leading-relaxed whitespace-pre-wrap">${l.note}</p>` : ''}
+    </div>
+  `).join('') : '<p class="text-[11px] text-stone-400 py-3 text-center">아직 기록된 독서 진도가 없어요 📖</p>';
+
+  const quotesHtml = (Array.isArray(b.quotes) && b.quotes.length > 0) ? b.quotes.map(q => `
+    <div class="flex gap-2 items-start mb-1.5 last:mb-0">
+      ${q.page ? `<span class="shrink-0 text-[9px] font-bold text-amber-800 bg-amber-100/70 border border-amber-200 px-1.5 py-0.5 rounded mt-0.5 font-mono">${q.page}</span>` : ''}
+      <p class="text-[11px] text-stone-700 leading-relaxed break-words">${q.text}</p>
+    </div>
+  `).join('') : '';
+
+  const ratingVal = parseFloat(b.rating) || 0;
+  const coverSrc = getBookCoverUrl(b);
+  const tags = parseBookTags(b.tags);
+
+  modalEl.className = 'fixed inset-0 z-[80] bg-black/40 backdrop-blur-xs flex items-center justify-center p-4';
+  modalEl.innerHTML = `
+    <div class="bg-white rounded-2xl p-5 max-w-sm w-full shadow-xl max-h-[88vh] overflow-y-auto no-scrollbar flex flex-col relative space-y-3.5">
+      <!-- 상단 버튼 -->
+      <div class="absolute top-4 right-4 flex gap-1.5">
+        <button type="button" onclick="openBookEditFromView('${b.id}')" class="bg-stone-100 hover:bg-stone-200 text-stone-600 px-2 py-1.5 rounded-lg text-[10px] font-bold transition">✏️ 수정</button>
+        <button type="button" onclick="document.getElementById('modalBookViewOnly').classList.add('hidden')" class="bg-stone-100 hover:bg-rose-100 hover:text-rose-500 text-stone-500 px-2 py-1.5 rounded-lg text-[10px] font-bold transition">✕ 닫기</button>
+      </div>
+
+      <!-- 도서 헤더 -->
+      <div class="flex gap-3.5 items-start pt-8 pb-3 border-b border-stone-100">
+        <div class="w-20 h-28 rounded-lg border border-stone-200 shadow-sm shrink-0 overflow-hidden bg-stone-100 flex items-center justify-center">
+          ${coverSrc ? `<img src="${coverSrc}" referrerpolicy="no-referrer" class="w-full h-full object-cover">` : `<span class="text-2xl">📖</span>`}
+        </div>
+        <div class="flex-1 space-y-1.5 min-w-0">
+          <div class="flex flex-wrap gap-1">
+            ${statusBadges[b.status] || statusBadges.reading}
+            ${parseInt(b.reread, 10) >= 2 ? `<span class="bg-purple-50 text-purple-700 border border-purple-200 text-[10px] px-1.5 py-0.5 rounded font-bold">🔁${b.reread}회독</span>` : ''}
+          </div>
+          <h4 class="font-bold text-sm text-stone-800 leading-snug break-words">${b.title}</h4>
+          <div class="flex items-center gap-1 flex-wrap text-[10px] text-stone-500">
+            ${b.category ? `<span class="bg-stone-100 px-1.5 py-0.5 rounded font-medium">${b.category}</span>` : ''}
+            ${b.author ? `<span class="font-medium text-stone-600">${b.author}</span>` : ''}
+            ${b.totalPage ? `<span class="text-stone-400 font-mono">(${b.totalPage}p)</span>` : ''}
+          </div>
+          ${ratingVal > 0 ? `<div class="text-[11px] text-amber-500 font-bold">${getRatingStars(ratingVal)} <span class="text-stone-400">${ratingVal.toFixed(1)}</span></div>` : ''}
+          ${(b.startDate || b.endDate) ? `<div class="text-[10px] text-stone-400 font-mono">📅 ${b.startDate || ''}${b.endDate ? ' ~ ' + b.endDate : ''}</div>` : ''}
+        </div>
+      </div>
+
+      <!-- 클릭 가능한 태그 / 서평 -->
+      ${tags.length > 0 || b.review ? `
+        <div class="bg-stone-50 border border-stone-100 p-3 rounded-xl space-y-2 text-xs">
+          ${tags.length > 0 ? `
+            <div class="flex flex-wrap gap-1.5">
+              ${tags.map(t => `<button type="button" onclick="filterBookByTag('${t.replace(/'/g, "\\'")}')" class="text-[10px] bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200/80 px-2 py-0.5 rounded-full font-bold transition">#${t}</button>`).join('')}
+            </div>
+          ` : ''}
+          ${b.review ? `<p class="text-[11px] text-stone-700 leading-relaxed whitespace-pre-wrap ${tags.length > 0 ? 'pt-1.5 border-t border-stone-200/60' : ''}">${b.review}</p>` : ''}
+        </div>
+      ` : ''}
+
+      <!-- 독서 진도 기록 & 토글 버튼 -->
+      <div class="space-y-2">
+        <div class="flex items-center justify-between">
+          <h4 class="text-[11px] font-bold text-stone-600">📜 독서 진도 기록 (${logs.length}건)</h4>
+          <button type="button" onclick="toggleBookQuickLogForm()" class="text-[10px] bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 rounded-lg font-bold shadow-2xs transition">+ 기록 추가</button>
+        </div>
+
+        <div id="bookQuickLogForm" class="hidden bg-emerald-50/60 border border-emerald-100 p-3 rounded-xl space-y-2 text-xs">
+          <div class="grid grid-cols-2 gap-1.5">
+            <input type="date" id="bookLogDate" value="${currentDate}" class="bg-white border border-emerald-200/80 rounded-lg px-2 py-1 text-[11px]">
+            <input type="text" id="bookLogAmount" placeholder="분량 (예: p.12~45)" class="bg-white border border-emerald-200/80 rounded-lg px-2 py-1 text-[11px]">
+          </div>
+          <div class="flex items-center gap-1.5 text-[10px] text-stone-500">
+            <span>⏱️ 독서시간(선택):</span>
+            <input type="text" id="bookLogStartTime" maxlength="5" placeholder="21:00" onkeyup="formatSmartTimeInput(this)" class="w-12 bg-white border border-emerald-200/80 rounded-lg px-1 py-1 text-center font-mono text-[11px]">
+            <span>~</span>
+            <input type="text" id="bookLogEndTime" maxlength="5" placeholder="22:00" onkeyup="formatSmartTimeInput(this)" class="w-12 bg-white border border-emerald-200/80 rounded-lg px-1 py-1 text-center font-mono text-[11px]">
+          </div>
+          <textarea id="bookLogNote" rows="2" placeholder="오늘 읽은 부분 메모..." class="w-full bg-white border border-emerald-200/80 rounded-lg p-2 text-[11px] resize-none focus:outline-none"></textarea>
+          <button type="button" onclick="addBookReadingLog('${b.id}')" class="w-full py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] rounded-lg shadow-2xs transition">
+            + 독서 기록 저장하기
+          </button>
+        </div>
+
+        <div class="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">${logsHtml}</div>
+      </div>
+
+      <!-- 인상깊은 구절 -->
+      ${quotesHtml ? `
+        <div class="bg-amber-50/50 border border-amber-100 p-3 rounded-xl">
+          <h4 class="text-[11px] font-bold text-amber-900 mb-2">✍️ 인상깊은 구절</h4>
+          ${quotesHtml}
+        </div>
+      ` : ''}
+    </div>
+  `;
+  modalEl.classList.remove('hidden');
+}
+
+function openBookEditFromView(id) {
+  document.getElementById('modalBookViewOnly')?.classList.add('hidden');
+  openBookEditModal(id);
+}
+
+async function addBookReadingLog(bookId) {
+  const books = [...getBooksMaster()];
+  const idx = books.findIndex(b => String(b.id) === String(bookId));
+  if (idx === -1) return;
+
+  const logDate = document.getElementById('bookLogDate').value || currentDate;
+  const amount = document.getElementById('bookLogAmount').value.trim();
+  const startTime = document.getElementById('bookLogStartTime').value.trim();
+  const endTime = document.getElementById('bookLogEndTime').value.trim();
+  const note = document.getElementById('bookLogNote').value.trim();
+
+  if (!amount && !note) {
+    alert('읽은 분량이나 메모를 입력해주세요!');
+    return;
+  }
+
+  const timeRange = (startTime && endTime) ? `${startTime}~${endTime}` : '';
+  const logId = 'log_' + Date.now();
+  const newLog = {
+    id: logId,
+    date: logDate,
+    amount: amount || '독서',
+    timeRange,
+    note
+  };
+
+  if (!Array.isArray(books[idx].history)) books[idx].history = [];
+  books[idx].history.unshift(newLog);
+  if (books[idx].status === 'wish') books[idx].status = 'reading';
+
+  saveBooksMaster(books);
+
+  await syncActivityAcrossApp({
+    logId,
+    date: logDate,
+    category: 'book',
+    itemId: books[idx].id,
+    title: books[idx].title,
+    amount: amount || '독서',
+    note,
+    startTime,
+    endTime
+  });
+
+  openBookViewModal(bookId);
+}
+
+function deleteBookReadingLog(bookId, logIdx) {
+  if (!confirm('이 독서 기록을 삭제할까요?')) return;
+  const books = [...getBooksMaster()];
+  const idx = books.findIndex(b => String(b.id) === String(bookId));
+  if (idx === -1 || !Array.isArray(books[idx].history)) return;
+
+  const removed = books[idx].history.splice(logIdx, 1)[0];
+  saveBooksMaster(books);
+
+  if (removed && removed.id && removed.date) {
+    removeActivityLogFromFirebase(removed.date, removed.id);
+  }
+  openBookViewModal(bookId);
+}
+
+// 📖 독서 책장: 등록 & 수정 모달 제어
+function openBookModal() {
+  const modal = document.getElementById('bookDetailModal');
+  if (!modal) return;
+
+  document.getElementById('bookEditId').value = '';
+  document.getElementById('bookModalTitle').innerHTML = '<span>📚</span> 새 도서 등록';
+  document.getElementById('bookModalDeleteBtn')?.classList.add('hidden');
+
+  document.getElementById('bookInputTitle').value = '';
+  document.getElementById('bookInputAuthor').value = '';
+  document.getElementById('bookCoverUrl').value = '';
+  previewBookCoverFromUrl('');
+
+  if (document.getElementById('bookInputCategory')) document.getElementById('bookInputCategory').value = '소설·문학';
+  if (document.getElementById('bookInputStatus')) document.getElementById('bookInputStatus').value = 'reading';
+  if (document.getElementById('bookInputTotalPage')) document.getElementById('bookInputTotalPage').value = '';
+  if (document.getElementById('bookInputReread')) document.getElementById('bookInputReread').value = '1';
+  if (document.getElementById('bookInputStartDate')) document.getElementById('bookInputStartDate').value = '';
+  if (document.getElementById('bookInputEndDate')) document.getElementById('bookInputEndDate').value = '';
+  if (document.getElementById('bookInputRating')) document.getElementById('bookInputRating').value = '0';
+  if (document.getElementById('bookInputTags')) document.getElementById('bookInputTags').value = '';
+  if (document.getElementById('bookInputReview')) document.getElementById('bookInputReview').value = '';
+
+  const logsCont = document.getElementById('bookLogsEditContainer');
+  if (logsCont) logsCont.innerHTML = '';
+
+  const qCont = document.getElementById('bookQuotesContainer');
+  if (qCont) {
+    qCont.innerHTML = '';
+    addBookQuoteField();
+  }
+
+  modal.classList.remove('hidden');
+}
+
+function openBookEditModal(id) {
+  const b = getBooksMaster().find(item => String(item.id) === String(id));
   if (!b) return;
 
   const modal = document.getElementById('bookDetailModal');
   if (!modal) return;
 
+  const existingCover = getBookCoverUrl(b);
   document.getElementById('bookEditId').value = b.id;
-  document.getElementById('bookModalTitle').innerHTML = '<span>📚</span> 도서 상세 및 수정';
-  document.getElementById('bookSearchSection')?.classList.add('hidden');
+  document.getElementById('bookModalTitle').innerHTML = '<span>📚</span> 도서 정보 수정';
   document.getElementById('bookModalDeleteBtn')?.classList.remove('hidden');
 
   document.getElementById('bookInputTitle').value = b.title || '';
   document.getElementById('bookInputAuthor').value = b.author || '';
-  document.getElementById('bookInputTotalPage').value = b.totalPage || '';
-  document.getElementById('bookCoverUrl').value = b.cover || '';
-  previewBookCoverFromUrl(b.cover || '');
+  document.getElementById('bookCoverUrl').value = existingCover;
+  previewBookCoverFromUrl(existingCover);
 
+  if (document.getElementById('bookInputCategory')) document.getElementById('bookInputCategory').value = b.category || '소설·문학';
   if (document.getElementById('bookInputStatus')) document.getElementById('bookInputStatus').value = b.status || 'reading';
+  if (document.getElementById('bookInputTotalPage')) document.getElementById('bookInputTotalPage').value = b.totalPage || '';
+  if (document.getElementById('bookInputReread')) document.getElementById('bookInputReread').value = String(b.reread || '1');
   if (document.getElementById('bookInputStartDate')) document.getElementById('bookInputStartDate').value = b.startDate || '';
   if (document.getElementById('bookInputEndDate')) document.getElementById('bookInputEndDate').value = b.endDate || '';
-  if (document.getElementById('bookInputRating')) document.getElementById('bookInputRating').value = String(b.rating ?? '5');
+  if (document.getElementById('bookInputRating')) document.getElementById('bookInputRating').value = String(b.rating ?? '0');
+  if (document.getElementById('bookInputTags')) document.getElementById('bookInputTags').value = b.tags || '';
 
   const reviewEl = document.getElementById('bookInputReview');
   if (reviewEl) {
@@ -11101,30 +11509,21 @@ function openBookEditModal(id) {
     }, 10);
   }
 
+  const logsCont = document.getElementById('bookLogsEditContainer');
+  if (logsCont) {
+    logsCont.innerHTML = '';
+    if (Array.isArray(b.history) && b.history.length > 0) {
+      b.history.forEach(h => addBookEditLogField(h));
+    }
+  }
+
   const qContainer = document.getElementById('bookQuotesContainer');
   if (qContainer) {
     qContainer.innerHTML = '';
     if (Array.isArray(b.quotes) && b.quotes.length > 0) {
-      b.quotes.forEach(q => {
-        if (typeof addBookQuoteField === 'function') addBookQuoteField(q.page || '', q.text || '');
-      });
-    } else if (typeof addBookQuoteField === 'function') {
-      addBookQuoteField();
-    }
-  }
-
-  const histSec = document.getElementById('bookHistorySection');
-  const histList = document.getElementById('bookHistoryList');
-  if (histSec && histList) {
-    if (Array.isArray(b.history) && b.history.length > 0) {
-      histSec.classList.remove('hidden');
-      histList.innerHTML = b.history.map(h => `
-        <div class="flex justify-between items-center border-b border-stone-200/50 pb-1 last:border-0">
-          <span><b>${h.date || ''}</b> · ${h.amount || ''} ${h.note ? `(${h.note})` : ''}</span>
-        </div>
-      `).join('');
+      b.quotes.forEach(q => addBookQuoteField(q.page || '', q.text || ''));
     } else {
-      histSec.classList.add('hidden');
+      addBookQuoteField();
     }
   }
 
@@ -11133,6 +11532,27 @@ function openBookEditModal(id) {
 
 function closeBookDetailModal() {
   document.getElementById('bookDetailModal')?.classList.add('hidden');
+}
+
+function addBookEditLogField(logObj = {}) {
+  const container = document.getElementById('bookLogsEditContainer');
+  if (!container) return;
+  const row = document.createElement('div');
+  row.className = 'book-edit-log-row p-2 bg-white border border-emerald-200/80 rounded-lg space-y-1.5';
+  const logId = logObj.id || ('log_' + Date.now() + '_' + Math.floor(Math.random() * 1000));
+  row.innerHTML = `
+    <input type="hidden" class="edit-book-log-id" value="${logId}">
+    <div class="flex gap-1 items-center">
+      <input type="date" value="${logObj.date || currentDate}" class="edit-book-log-date bg-stone-50 border border-stone-200 rounded px-1.5 py-0.5 text-[10px] font-mono">
+      <input type="text" value="${(logObj.amount || '').replace(/"/g, '&quot;')}" placeholder="분량 (예: p.12~45)" class="edit-book-log-amt flex-1 min-w-0 bg-stone-50 border border-stone-200 rounded px-2 py-0.5 text-[11px] font-bold">
+      <button type="button" onclick="this.closest('.book-edit-log-row').remove()" class="text-stone-300 hover:text-rose-500 text-xs px-1">✕</button>
+    </div>
+    <div class="flex gap-1 items-center">
+      <input type="text" value="${(logObj.timeRange || '').replace(/"/g, '&quot;')}" placeholder="시간(선택)" class="edit-book-log-time w-20 bg-stone-50 border border-stone-200 rounded px-1.5 py-0.5 text-[10px] font-mono">
+      <input type="text" value="${(logObj.note || '').replace(/"/g, '&quot;')}" placeholder="독서 메모..." class="edit-book-log-note flex-1 min-w-0 bg-stone-50 border border-stone-200 rounded px-2 py-0.5 text-[11px]">
+    </div>
+  `;
+  container.appendChild(row);
 }
 
 function addBookQuoteField(pageVal = '', textVal = '') {
@@ -11148,7 +11568,6 @@ function addBookQuoteField(pageVal = '', textVal = '') {
   container.appendChild(row);
 }
 
-// 표지 URL 포함 도서 등록/수정 파이어베이스 저장
 function saveBookMaster() {
   const titleEl = document.getElementById('bookInputTitle');
   const title = titleEl ? titleEl.value.trim() : '';
@@ -11156,6 +11575,18 @@ function saveBookMaster() {
     alert('도서명을 입력해주세요!');
     return;
   }
+
+  const history = [];
+  document.querySelectorAll('.book-edit-log-row').forEach(row => {
+    const id = row.querySelector('.edit-book-log-id')?.value || ('log_' + Date.now());
+    const date = row.querySelector('.edit-book-log-date')?.value || currentDate;
+    const amount = row.querySelector('.edit-book-log-amt')?.value.trim() || '';
+    const timeRange = row.querySelector('.edit-book-log-time')?.value.trim() || '';
+    const note = row.querySelector('.edit-book-log-note')?.value.trim() || '';
+    if (amount || note) {
+      history.push({ id, date, amount: amount || '독서', timeRange, note });
+    }
+  });
 
   const quotes = [];
   const pageInputs = document.querySelectorAll('.quote-page-input');
@@ -11166,19 +11597,25 @@ function saveBookMaster() {
     if (page || text) quotes.push({ page, text });
   }
 
+  const coverVal = document.getElementById('bookCoverUrl')?.value.trim() || '';
   const editId = document.getElementById('bookEditId')?.value || '';
   const books = [...getBooksMaster()];
 
   const payload = {
     title,
     author: document.getElementById('bookInputAuthor')?.value.trim() || '',
-    totalPage: document.getElementById('bookInputTotalPage')?.value.trim() || '',
-    cover: document.getElementById('bookCoverUrl')?.value.trim() || '',
+    category: document.getElementById('bookInputCategory')?.value || '소설·문학',
     status: document.getElementById('bookInputStatus')?.value || 'reading',
+    totalPage: document.getElementById('bookInputTotalPage')?.value.trim() || '',
+    reread: document.getElementById('bookInputReread')?.value || '1',
     startDate: document.getElementById('bookInputStartDate')?.value || '',
     endDate: document.getElementById('bookInputEndDate')?.value || '',
-    rating: document.getElementById('bookInputRating')?.value || '5',
+    rating: document.getElementById('bookInputRating')?.value || '0',
+    tags: document.getElementById('bookInputTags')?.value.trim() || '',
     review: document.getElementById('bookInputReview')?.value.trim() || '',
+    cover: coverVal,
+    coverUrl: coverVal,
+    history,
     quotes
   };
 
@@ -11190,7 +11627,6 @@ function saveBookMaster() {
   } else {
     books.unshift({
       id: 'book_' + Date.now(),
-      history: [],
       ...payload
     });
   }
@@ -11199,13 +11635,20 @@ function saveBookMaster() {
   closeBookDetailModal();
 }
 
-var _origOpenBookModalCover = typeof openBookModal === 'function' ? openBookModal : null;
-openBookModal = function() {
-  if (_origOpenBookModalCover) _origOpenBookModalCover();
-  const coverInput = document.getElementById('bookCoverUrl');
-  if (coverInput) coverInput.value = '';
-  previewBookCoverFromUrl('');
-};
+function deleteCurrentBook() {
+  const editId = document.getElementById('bookEditId')?.value || '';
+  if (!editId) return;
+  if (!confirm('이 도서를 독서 책장에서 삭제할까요?')) return;
+
+  const books = getBooksMaster().filter(b => String(b.id) !== String(editId));
+  saveBooksMaster(books);
+  closeBookDetailModal();
+}
+
+var saveBookDetail = saveBookMaster;
+var saveBook = saveBookMaster;
+window.saveBookDetail = saveBookMaster;
+window.saveBook = saveBookMaster;
 
 // -------------------------------------------------------------------------
 // 4. 유튜브 썸네일 자동 추출 & 포스터 비율 자동 미리보기
