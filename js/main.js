@@ -5295,7 +5295,10 @@ function saveBookMaster() {
     alert('도서명을 입력해주세요!');
     return;
   }
-
+      
+var saveBookDetail = saveBookMaster;
+window.saveBookDetail = saveBookMaster;
+      
   // 💡 [추가됨] 입력된 문장들 싹 긁어오기
   const quotes = [];
   const quotePages = document.querySelectorAll('.quote-page-input');
@@ -11274,8 +11277,18 @@ function previewMediaCoverFromUrl(url) {
 }
 
 // -------------------------------------------------------------------------
-// 5. 콘텐츠보관함 필터링 & 렌더링 (상단 미니 통계 + 목록 카드)
+// 5. 콘텐츠보관함 필터링 & 렌더링 (상태 + OTT + 태그 모아보기 지원)
 // -------------------------------------------------------------------------
+let currentMediaTagFilter = '';
+
+function parseMediaTags(tagStr) {
+  if (!tagStr) return [];
+  return String(tagStr)
+    .split(/[#,\s]+/)
+    .map(t => t.trim())
+    .filter(Boolean);
+}
+
 function filterMediaStatus(status) {
   currentMediaStatusFilter = status;
   document.querySelectorAll('.media-status-btn').forEach(btn => {
@@ -11293,6 +11306,17 @@ function filterMediaPlatform(platform) {
       ? 'media-plat-btn px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-900 font-bold whitespace-nowrap shrink-0'
       : 'media-plat-btn px-2 py-0.5 rounded-md bg-stone-50 text-stone-500 border border-stone-200 whitespace-nowrap shrink-0';
   });
+  renderMediaShelf();
+}
+
+function filterMediaByTag(tag) {
+  currentMediaTagFilter = tag || '';
+  document.getElementById('modalMediaViewOnly')?.classList.add('hidden');
+  renderMediaShelf();
+}
+
+function clearMediaTagFilter() {
+  currentMediaTagFilter = '';
   renderMediaShelf();
 }
 
@@ -11329,18 +11353,39 @@ function renderMediaShelf() {
   if (elMonth) elMonth.innerText = `${monthLogsCount}회`;
   if (elAvg) elAvg.innerText = `⭐ ${avgRating}`;
 
-  // 필터 적용
+  // 필터 적용 (상태 + OTT + 태그)
   const filtered = items.filter(item => {
     const matchStatus = currentMediaStatusFilter === 'all' || item.status === currentMediaStatusFilter;
     const matchPlat = currentMediaPlatformFilter === 'all' || item.platform === currentMediaPlatformFilter;
-    return matchStatus && matchPlat;
+    const matchTag = !currentMediaTagFilter || parseMediaTags(item.tags).includes(currentMediaTagFilter);
+    return matchStatus && matchPlat && matchTag;
   });
+
+  // 🏷️ 활성 태그 필터 배너 표시/숨김
+  let tagBar = document.getElementById('mediaActiveTagBar');
+  if (!tagBar && container.parentElement) {
+    tagBar = document.createElement('div');
+    tagBar.id = 'mediaActiveTagBar';
+    container.parentElement.insertBefore(tagBar, container);
+  }
+  if (tagBar) {
+    if (currentMediaTagFilter) {
+      tagBar.className = 'flex items-center justify-between bg-indigo-50 border border-indigo-200 rounded-xl px-3 py-1.5 text-[11px]';
+      tagBar.innerHTML = `
+        <span class="font-bold text-indigo-800">🏷️ #${currentMediaTagFilter} 모아보기 <span class="font-normal text-indigo-600">(${filtered.length}편)</span></span>
+        <button type="button" onclick="clearMediaTagFilter()" class="text-[10px] bg-white text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded-lg font-bold hover:bg-indigo-100">✕ 해제</button>
+      `;
+    } else {
+      tagBar.className = 'hidden';
+      tagBar.innerHTML = '';
+    }
+  }
 
   if (filtered.length === 0) {
     container.innerHTML = `
       <div class="bg-stone-50 rounded-xl p-6 text-center text-stone-400 text-xs border border-stone-200">
-        <p>등록된 콘텐츠가 없어요 📺</p>
-        <p class="text-[10px] mt-1">[+ 작품 등록]을 눌러 영화·드라마·유튜브를 추가해보세요!</p>
+        <p>${currentMediaTagFilter ? `#${currentMediaTagFilter} 태그가 달린 작품이 없어요 🏷️` : '등록된 콘텐츠가 없어요 📺'}</p>
+        <p class="text-[10px] mt-1">${currentMediaTagFilter ? '상단 [✕ 해제]를 누르면 전체 목록으로 돌아갑니다.' : '[+ 작품 등록]을 눌러 영화·드라마·유튜브를 추가해보세요!'}</p>
       </div>
     `;
     return;
@@ -11367,7 +11412,6 @@ function renderMediaShelf() {
     const isYt = isYoutubeMedia(item);
     const coverSrc = formatMediaCoverUrl(item.cover);
 
-    // 바깥 목록에 표시할 감상 날짜 계산
     let dateText = '';
     if (item.startDate && item.endDate && item.startDate !== item.endDate) {
       dateText = `${item.startDate} ~ ${item.endDate}`;
@@ -11378,6 +11422,11 @@ function renderMediaShelf() {
     } else if (latestLog && latestLog.date) {
       dateText = latestLog.date;
     }
+
+    const tags = parseMediaTags(item.tags);
+    const tagsInlineHtml = tags.length > 0
+      ? `<div class="flex flex-wrap gap-1 mt-0.5">${tags.map(t => `<button type="button" onclick="event.stopPropagation(); filterMediaByTag('${t.replace(/'/g, "\\'")}')" class="text-[9px] text-indigo-600 bg-indigo-50/70 hover:bg-indigo-100 px-1.5 py-0.2 rounded font-bold transition">#${t}</button>`).join('')}</div>`
+      : '';
 
     return `
       <div onclick="openMediaViewModal('${item.id}')" class="p-3 bg-white rounded-xl border border-stone-200 shadow-2xs hover:border-indigo-300 transition-all cursor-pointer flex items-center gap-3">
@@ -11398,6 +11447,7 @@ function renderMediaShelf() {
             ${rewatchBadge}
             ${dateText ? `<span class="text-[9px] text-stone-400 font-mono ml-0.5">📅 ${dateText}</span>` : ''}
           </div>
+          ${tagsInlineHtml}
           <div class="flex items-center justify-between text-[10px]">
             <span class="text-amber-500 font-medium">${ratingVal > 0 ? getRatingStars(ratingVal) + ' ' + ratingVal.toFixed(1) : '<span class="text-stone-300">별점 미등록</span>'}</span>
             ${latestLog
@@ -11693,15 +11743,19 @@ function openMediaViewModal(id) {
       <!-- 작품 헤더 -->
       ${headerHtml}
 
-      <!-- 위시 메모 / 태그 / 전체 평 -->
+      <!-- 위시 메모 / 클릭 가능한 태그 / 전체 평 -->
       ${item.wishMemo || item.tags || item.review ? `
-        <div class="bg-stone-50 border border-stone-100 p-3 rounded-xl space-y-1.5 text-xs">
+        <div class="bg-stone-50 border border-stone-100 p-3 rounded-xl space-y-2 text-xs">
           ${item.wishMemo ? `<p class="text-[11px] text-stone-600 font-medium">💡 ${item.wishMemo}</p>` : ''}
-          ${item.tags ? `<p class="text-[10px] text-indigo-600 font-bold">${item.tags}</p>` : ''}
-          ${item.review ? `<p class="text-[11px] text-stone-700 leading-relaxed whitespace-pre-wrap pt-1 border-t border-stone-200/60">${item.review}</p>` : ''}
+          ${parseMediaTags(item.tags).length > 0 ? `
+            <div class="flex flex-wrap gap-1.5">
+              ${parseMediaTags(item.tags).map(t => `<button type="button" onclick="filterMediaByTag('${t.replace(/'/g, "\\'")}')" class="text-[10px] bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/80 px-2 py-0.5 rounded-full font-bold transition">#${t}</button>`).join('')}
+            </div>
+          ` : ''}
+          ${item.review ? `<p class="text-[11px] text-stone-700 leading-relaxed whitespace-pre-wrap pt-1.5 border-t border-stone-200/60">${item.review}</p>` : ''}
         </div>
       ` : ''}
-
+      
       <!-- 회차별 로그 타임라인 & 토글 버튼 -->
       <div class="space-y-2">
         <div class="flex items-center justify-between">
