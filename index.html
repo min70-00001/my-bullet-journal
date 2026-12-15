@@ -964,7 +964,23 @@
 
         <div id="bookshelfList" class="space-y-2 max-h-96 overflow-y-auto pr-1"></div>
       </div>
-
+        
+          <!-- 📊 독서 책장 미니 통계 -->
+          <div class="grid grid-cols-3 gap-2 bg-stone-50 p-2.5 rounded-xl border border-stone-100 text-center">
+            <div>
+              <span class="text-[9px] text-stone-400 block">올해 완독</span>
+              <span id="bookStatCompletedYear" class="text-xs font-extrabold text-emerald-700 font-mono">0편</span>
+            </div>
+            <div class="border-x border-stone-200/70">
+              <span class="text-[9px] text-stone-400 block">이번 달 독서</span>
+              <span id="bookStatLogsMonth" class="text-xs font-extrabold text-stone-800 font-mono">0회</span>
+            </div>
+            <div>
+              <span class="text-[9px] text-stone-400 block">평균 별점</span>
+              <span id="bookStatAvgRating" class="text-xs font-extrabold text-amber-600 font-mono">⭐ 0.0</span>
+            </div>
+          </div>
+        
       <!-- 🧶 뜨개 쇼룸 서브 모듈 (id: drawerKnitModule) -->
       <div id="drawerKnitModule" class="hidden space-y-3">
         
@@ -1406,54 +1422,75 @@
     </div>
   </div>
 
-<!-- 📚 리더스 감성 도서 검색/등록/수정 통합 모달 -->
-<div id="bookDetailModal" class="hidden fixed inset-0 z-[70] bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+<!-- 📚 독서 책장 등록/수정 모달 (콘텐츠 보관함과 디자인 통일) -->
+<div id="bookDetailModal" class="hidden fixed inset-0 z-[75] bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
   <div class="bg-white rounded-2xl p-5 max-w-sm w-full space-y-3 shadow-xl max-h-[90vh] overflow-y-auto no-scrollbar">
-    
     <div class="flex items-center justify-between border-b border-stone-100 pb-2">
       <h3 id="bookModalTitle" class="text-xs font-bold text-stone-800 flex items-center gap-1.5">
-        <span>📚</span> 도서 등록 & 상세
+        <span>📚</span> 도서 등록 & 수정
       </h3>
-      <button onclick="closeBookDetailModal()" class="text-stone-400 hover:text-stone-600 font-bold text-sm">✕</button>
+      <button type="button" onclick="closeBookDetailModal()" class="text-stone-400 hover:text-stone-600 font-bold text-sm">✕</button>
     </div>
 
-    <!-- 기본 입력 폼 -->
-    <div class="space-y-2 text-xs">
-      <input type="hidden" id="bookEditId">
-      <input type="hidden" id="bookCoverUrl">
-
+    <div class="space-y-2.5 text-xs">
       <input type="hidden" id="bookEditId">
 
-      <!-- 표지 미리보기 & 핵심 메타 (수정 모드에서도 표지 URL 상시 입력 가능!) -->
-      <div class="flex gap-3 items-center p-2 rounded-xl bg-stone-50 border border-stone-100">
-        <div id="bookPreviewBox" class="w-12 h-16 rounded-md border border-stone-200 shadow-2xs shrink-0 overflow-hidden bg-stone-100 flex flex-col items-center justify-center text-stone-400">
-          <span id="bookPreviewIcon" class="text-lg">📖</span>
+      <!-- 표지 미리보기 & 핵심 메타 -->
+      <div class="flex gap-3 items-center p-2.5 rounded-xl bg-stone-50 border border-stone-100">
+        <div id="bookPreviewBox" class="w-14 h-20 rounded-lg border border-stone-200 shadow-2xs shrink-0 overflow-hidden bg-stone-100 flex flex-col items-center justify-center text-stone-400">
+          <span id="bookPreviewIcon" class="text-xl">📖</span>
           <span id="bookPreviewText" class="text-[9px] font-medium mt-0.5">표지</span>
-          <img id="bookPreviewCover" src="" class="hidden w-full h-full object-cover">
+          <img id="bookPreviewCover" src="" referrerpolicy="no-referrer" class="hidden w-full h-full object-cover">
         </div>
-        <div class="flex-1 space-y-1 min-w-0">
-          <input type="text" id="bookInputTitle" placeholder="도서명" class="w-full bg-white border border-stone-200 rounded-lg px-2 py-1 text-xs font-bold text-stone-800">
-          <input type="text" id="bookInputAuthor" placeholder="저자 / 출판사" class="w-full bg-white border border-stone-200 rounded-lg px-2 py-0.5 text-[11px] text-stone-600">
-          <input type="url" id="bookCoverUrl" oninput="previewBookCoverFromUrl(this.value)" placeholder="🖼️ 표지 이미지 URL 붙여넣기..." class="w-full bg-white border border-stone-200 rounded-lg px-2 py-0.5 text-[10px] text-stone-500 focus:outline-none focus:border-emerald-400">
+        <div class="flex-1 space-y-1.5 min-w-0">
+          <input type="text" id="bookInputTitle" placeholder="도서명 *" class="w-full bg-white border border-stone-200 rounded-lg px-2 py-1 text-xs font-bold text-stone-800 focus:outline-none focus:border-emerald-400">
+          <input type="text" id="bookInputAuthor" placeholder="저자 / 출판사" class="w-full bg-white border border-stone-200 rounded-lg px-2 py-1 text-[11px] text-stone-600 focus:outline-none focus:border-emerald-400">
+          <input type="url" id="bookCoverUrl" oninput="previewBookCoverFromUrl(this.value)" placeholder="🖼️ 표지 이미지 URL 붙여넣기..." class="w-full bg-white border border-stone-200 rounded-lg px-2 py-1 text-[10px] text-stone-500 focus:outline-none focus:border-emerald-400">
         </div>
       </div>
 
+      <!-- 분야 & 독서 상태 -->
       <div class="grid grid-cols-2 gap-2">
         <div>
-          <label class="text-[10px] text-stone-500 block mb-1">독서 상태</label>
-          <select id="bookInputStatus" class="w-full bg-stone-50 border border-stone-200 rounded-xl px-2 py-1.5 text-xs text-stone-800 font-semibold cursor-pointer">
-            <option value="reading">📖 읽고 있는 책</option>
-            <option value="completed">🏆 완독한 책</option>
-            <option value="wish">🔖 읽고 싶은 책</option>
-            <option value="stopped">⏸️ 중단한 책</option>
+          <label class="text-[10px] text-stone-500 block mb-1">도서 분야</label>
+          <select id="bookInputCategory" class="w-full bg-stone-50 border border-stone-200 rounded-xl px-2 py-1.5 text-xs text-stone-800 font-semibold cursor-pointer">
+            <option value="소설·문학">소설·문학</option>
+            <option value="에세이·시">에세이·시</option>
+            <option value="인문·철학">인문·철학</option>
+            <option value="과학·기술">과학·기술</option>
+            <option value="자기계발">자기계발</option>
+            <option value="기타">기타</option>
           </select>
         </div>
         <div>
-          <label class="text-[10px] text-stone-500 block mb-1">총 페이지 수 (p)</label>
-          <input type="number" id="bookInputTotalPage" placeholder="예: 320" class="w-full bg-stone-50 border border-stone-200 rounded-xl px-2.5 py-1.5 text-xs font-mono">
+          <label class="text-[10px] text-stone-500 block mb-1">독서 상태</label>
+          <select id="bookInputStatus" class="w-full bg-stone-50 border border-stone-200 rounded-xl px-2 py-1.5 text-xs text-stone-800 font-semibold cursor-pointer">
+            <option value="wish">👀 읽고 싶은 책</option>
+            <option value="reading" selected>📖 읽고 있는 책</option>
+            <option value="completed">🏆 완독 (다 읽음)</option>
+            <option value="stopped">⏸️ 보류·중단</option>
+          </select>
         </div>
       </div>
 
+      <!-- 총 페이지 & 회독 수 -->
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="text-[10px] text-stone-500 block mb-1">총 페이지 수 (p)</label>
+          <input type="number" id="bookInputTotalPage" placeholder="예: 320" class="w-full bg-stone-50 border border-stone-200 rounded-xl px-2.5 py-1.5 text-xs">
+        </div>
+        <div>
+          <label class="text-[10px] text-stone-500 block mb-1">회독 (정주행)</label>
+          <select id="bookInputReread" class="w-full bg-stone-50 border border-stone-200 rounded-xl px-2 py-1.5 text-xs text-stone-800 cursor-pointer">
+            <option value="1">1회독 (첫 독서)</option>
+            <option value="2">🔁 2회독 (재독)</option>
+            <option value="3">🔁 3회독</option>
+            <option value="4">🔁 4회독+</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- 시작일 & 완독일 -->
       <div class="grid grid-cols-2 gap-2">
         <div>
           <label class="text-[10px] text-stone-500 block mb-1">시작일</label>
@@ -1465,54 +1502,64 @@
         </div>
       </div>
 
-      <div>
-        <label class="text-[10px] text-stone-500 block mb-1">나의 별점</label>
-        <select id="bookInputRating" class="w-full bg-stone-50 border border-stone-200 rounded-xl px-2 py-1.5 text-xs cursor-pointer">
-          <option value="5">⭐⭐⭐⭐⭐ 5.0 (인생작)</option>
-          <option value="4.5">⭐⭐⭐⭐✨ 4.5 (매우 훌륭함)</option>
-          <option value="4">⭐⭐⭐⭐ 4.0 (추천작)</option>
-          <option value="3.5">⭐⭐⭐✨ 3.5 (꽤 좋았음)</option>
-          <option value="3">⭐⭐⭐ 3.0 (무난함·보통)</option>
-          <option value="2.5">⭐⭐✨ 2.5 (그럭저럭)</option>
-          <option value="2">⭐⭐ 2.0 (아쉬움)</option>
-          <option value="1.5">⭐✨ 1.5 (다소 실망)</option>
-          <option value="1">⭐ 1.0 (별로)</option>
-          <option value="0.5">✨ 0.5 (하차 위기)</option>
-          <option value="0" selected>평점 없음</option>
-        </select>
+      <!-- 나의 별점 & 취향 태그 -->
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="text-[10px] text-stone-500 block mb-1">⭐ 나의 별점</label>
+          <select id="bookInputRating" class="w-full bg-stone-50 border border-stone-200 rounded-xl px-2 py-1.5 text-xs cursor-pointer">
+            <option value="5">⭐⭐⭐⭐⭐ 5.0</option>
+            <option value="4.5">⭐⭐⭐⭐✨ 4.5</option>
+            <option value="4">⭐⭐⭐⭐ 4.0</option>
+            <option value="3.5">⭐⭐⭐✨ 3.5</option>
+            <option value="3">⭐⭐⭐ 3.0</option>
+            <option value="2.5">⭐⭐✨ 2.5</option>
+            <option value="2">⭐⭐ 2.0</option>
+            <option value="1.5">⭐✨ 1.5</option>
+            <option value="1">⭐ 1.0</option>
+            <option value="0.5">✨ 0.5</option>
+            <option value="0" selected>평점 없음</option>
+          </select>
+        </div>
+        <div>
+          <label class="text-[10px] text-stone-500 block mb-1">🏷️ 취향 태그</label>
+          <input type="text" id="bookInputTags" placeholder="예: #힐링 #SF" class="w-full bg-stone-50 border border-stone-200 rounded-xl px-2.5 py-1.5 text-xs">
+        </div>
       </div>
 
+      <!-- 한 줄 서평 / 감상 메모 -->
       <div>
-        <label class="text-[10px] text-stone-500 block mb-1">한 줄 서평 / 감상 메모</label>
-        <textarea id="bookInputReview" rows="2" oninput="this.style.height = ''; this.style.height = this.scrollHeight + 'px'" placeholder="마음에 남는 생각이나 서평을 남겨보세요." class="w-full bg-stone-50 border border-stone-200 rounded-xl p-2 text-xs focus:outline-none focus:border-amber-400 resize-none overflow-hidden min-h-[60px]"></textarea>
+        <label class="text-[10px] text-stone-500 block mb-1">💬 한 줄 서평 / 감상 메모</label>
+        <textarea id="bookInputReview" rows="2" oninput="this.style.height = ''; this.style.height = this.scrollHeight + 'px'" placeholder="책을 읽고 느낀 점을 자유롭게 남겨보세요." class="w-full bg-stone-50 border border-stone-200 rounded-xl p-2 text-xs focus:outline-none focus:border-emerald-400 resize-none overflow-hidden min-h-[56px]"></textarea>
       </div>
 
-      <!-- ⭐️ 문장 수집 (인상깊은 구절) 추가! -->
-      <div class="bg-amber-50/50 border border-amber-100 rounded-xl p-3">
+      <!-- 독서 진도 기록 (수정/추가 통합) -->
+      <div class="bg-emerald-50/50 border border-emerald-100 rounded-xl p-3">
         <div class="flex items-center justify-between mb-2">
-          <h4 class="text-xs font-bold text-stone-700 flex items-center gap-1"><span>✍️</span> 문장 수집</h4>
+          <h4 class="text-xs font-bold text-stone-700 flex items-center gap-1"><span>📖</span> 독서 진도 기록</h4>
         </div>
-        <div id="bookQuotesContainer" class="space-y-1.5 mb-2">
-          <!-- JS가 여기에 문장 입력칸을 넣어줄 거야! -->
-        </div>
-        <button type="button" onclick="addBookQuoteField()" class="w-full py-1.5 border border-dashed border-amber-300 text-amber-700 bg-amber-50/80 hover:bg-amber-100 rounded-lg text-[10px] font-bold transition">
-          + 문장 수집하기
+        <div id="bookLogsEditContainer" class="space-y-1.5 mb-2"></div>
+        <button type="button" onclick="addBookEditLogField()" class="w-full py-1.5 border border-dashed border-emerald-300 text-emerald-700 bg-emerald-50/80 hover:bg-emerald-100 rounded-lg text-[10px] font-bold transition">
+          + 독서 기록 추가하기
         </button>
       </div>
 
-      <!-- 📜 독서 히스토리 타임라인 (수정 모드일 때만 표시) -->
-      <div id="bookHistorySection" class="hidden border-t border-stone-100 pt-2 space-y-1">
-        <label class="text-[10px] text-stone-500 font-semibold block">📜 독서 로그 히스토리</label>
-        <div id="bookHistoryList" class="space-y-1 max-h-32 overflow-y-auto bg-stone-50 p-2 rounded-xl text-[10px] text-stone-600"></div>
+      <!-- 인상깊은 구절 수집 -->
+      <div class="bg-amber-50/50 border border-amber-100 rounded-xl p-3">
+        <div class="flex items-center justify-between mb-2">
+          <h4 class="text-xs font-bold text-stone-700 flex items-center gap-1"><span>✍️</span> 인상깊은 구절</h4>
+        </div>
+        <div id="bookQuotesContainer" class="space-y-1.5 mb-2"></div>
+        <button type="button" onclick="addBookQuoteField()" class="w-full py-1.5 border border-dashed border-amber-300 text-amber-800 bg-amber-50/80 hover:bg-amber-100 rounded-lg text-[10px] font-bold transition">
+          + 구절 수집하기
+        </button>
       </div>
     </div>
 
     <div class="flex gap-2 pt-2 border-t border-stone-100 shrink-0">
-      <button id="bookModalSaveBtn" onclick="saveBookMaster()" class="flex-1 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-xs transition-colors">저장하기</button>
-      <button id="bookModalDeleteBtn" onclick="deleteCurrentBook()" class="hidden py-2 px-3 bg-rose-50 text-rose-600 border border-rose-200 text-xs font-bold rounded-xl">삭제</button>
-      <button onclick="closeBookDetailModal()" class="py-2 px-3 bg-stone-100 text-stone-600 text-xs rounded-xl">닫기</button>
+      <button type="button" onclick="saveBookMaster()" class="flex-1 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-xs transition-colors">저장하기</button>
+      <button type="button" id="bookModalDeleteBtn" onclick="deleteCurrentBook()" class="hidden py-2 px-3 bg-rose-50 text-rose-600 border border-rose-200 text-xs font-bold rounded-xl">삭제</button>
+      <button type="button" onclick="closeBookDetailModal()" class="py-2 px-3 bg-stone-100 text-stone-600 text-xs rounded-xl">닫기</button>
     </div>
-
   </div>
 </div>
     
@@ -2177,6 +2224,6 @@
 
     
 <!-- 📁 거대한 통합 두뇌 파일 1개만 연결 -->
-<script src="js/main.js?v=20261215_v7"></script>
+<script src="js/main.js?v=20261215_v8"></script>
 </body>
 </html>
