@@ -2380,13 +2380,13 @@ function deleteClothFromCloset(id) {
           }))
         },
         knit: {
-          project: document.getElementById('knitCurrentProject').value,
-          rows: document.getElementById('knitRowCount').innerText,
-          tip: document.getElementById('knitSectionTip')?.value || ''
+          project: document.getElementById('knitCurrentProject')?.value || (existing.knit?.project || ''),
+          rows: document.getElementById('knitRowCount')?.innerText || (existing.knit?.rows || '0'),
+          tip: document.getElementById('knitSectionTip')?.value || (existing.knit?.tip || '')
         },
         book: {
-          title: document.getElementById('bookCurrentTitle').value,
-          pages: document.getElementById('bookTodayPages').value
+          title: document.getElementById('bookCurrentTitle')?.value || (existing.book?.title || ''),
+          pages: document.getElementById('bookTodayPages')?.value || (existing.book?.pages || '')
         },
         memo: document.getElementById('dailyMemo').value,
         timetable: timetableData,
@@ -2504,15 +2504,19 @@ function deleteClothFromCloset(id) {
       renderDrinkTracker(data);
 
       if (data.knit) {
-        document.getElementById('knitCurrentProject').value = data.knit.project || '';
-        document.getElementById('knitRowCount').innerText = data.knit.rows || '0';
-        if (document.getElementById('knitSectionTip')) document.getElementById('knitSectionTip').value = data.knit.tip || '';
+        const knitProjEl = document.getElementById('knitCurrentProject');
+        const knitRowEl = document.getElementById('knitRowCount');
+        const knitTipEl = document.getElementById('knitSectionTip');
+        if (knitProjEl) knitProjEl.value = data.knit.project || '';
+        if (knitRowEl) knitRowEl.innerText = data.knit.rows || '0';
+        if (knitTipEl) knitTipEl.value = data.knit.tip || '';
       }
       if (data.book) {
-        document.getElementById('bookCurrentTitle').value = data.book.title || '';
-        document.getElementById('bookTodayPages').value = data.book.pages || '';
+        const bookTitleEl = document.getElementById('bookCurrentTitle');
+        const bookPagesEl = document.getElementById('bookTodayPages');
+        if (bookTitleEl) bookTitleEl.value = data.book.title || '';
+        if (bookPagesEl) bookPagesEl.value = data.book.pages || '';
       }
-      document.getElementById('dailyMemo').value = data.memo || '';
 
       if (data.timetable) {
         Object.keys(data.timetable).forEach(k => {
