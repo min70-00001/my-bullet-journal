@@ -11128,7 +11128,7 @@ function renderBookShelf() {
     }
   });
 
-  const ratedBooks = books.filter(b => parseFloat(b.rating) > 0);
+  const ratedBooks = books.filter(b => (b.status === 'completed' || b.status === 'stopped') && parseFloat(b.rating) > 0);
   const avgRating = ratedBooks.length > 0
     ? (ratedBooks.reduce((acc, cur) => acc + parseFloat(cur.rating), 0) / ratedBooks.length).toFixed(1)
     : '0.0';
@@ -11187,10 +11187,13 @@ function renderBookShelf() {
   container.innerHTML = filtered.map(b => {
     const coverSrc = getBookCoverUrl(b);
     const latestLog = (b.history && b.history.length > 0) ? b.history[0] : null;
-    const ratingVal = parseFloat(b.rating) || 0;
+    const isFinished = b.status === 'completed' || b.status === 'stopped';
+    const ratingVal = isFinished ? (parseFloat(b.rating) || 0) : 0;
     const rereadBadge = parseInt(b.reread, 10) >= 2
       ? `<span class="text-[9px] bg-purple-50 text-purple-700 border border-purple-200 px-1 rounded font-bold">🔁${b.reread}회독</span>`
       : '';
+
+    const authorPubText = [b.author, b.publisher].filter(Boolean).join(' · ');
 
     let dateText = '';
     if (b.startDate && b.endDate && b.startDate !== b.endDate) {
@@ -11223,16 +11226,20 @@ function renderBookShelf() {
           </div>
           <div class="flex items-center gap-1 flex-wrap text-[10px] text-stone-500">
             ${b.category ? `<span class="bg-stone-100 px-1.5 py-0.2 rounded font-medium">${b.category}</span>` : ''}
-            ${b.author ? `<span class="text-stone-500 truncate max-w-[110px]">${b.author}</span>` : ''}
+            ${authorPubText ? `<span class="text-stone-500 truncate max-w-[140px]">${authorPubText}</span>` : ''}
             ${rereadBadge}
             ${dateText ? `<span class="text-[9px] text-stone-400 font-mono ml-0.5">📅 ${dateText}</span>` : ''}
           </div>
           ${tagsInlineHtml}
           <div class="flex items-center justify-between text-[10px]">
-            <span class="text-amber-500 font-medium">${ratingVal > 0 ? getRatingStars(ratingVal) + ' ' + ratingVal.toFixed(1) : '<span class="text-stone-300">별점 미등록</span>'}</span>
+            <span>
+              ${isFinished
+                ? (ratingVal > 0 ? `<span class="text-amber-500 font-medium">${getRatingStars(ratingVal)} ${ratingVal.toFixed(1)}</span>` : '<span class="text-stone-300">별점 미등록</span>')
+                : (b.totalPage ? `<span class="text-stone-400 font-mono">총 ${b.totalPage}p</span>` : '')}
+            </span>
             ${latestLog
               ? `<span class="text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded font-semibold truncate max-w-[115px]">최근: ${latestLog.amount || '독서'}</span>`
-              : (b.totalPage ? `<span class="text-stone-400 font-mono">${b.totalPage}p</span>` : '')}
+              : (isFinished && b.totalPage ? `<span class="text-stone-400 font-mono">${b.totalPage}p</span>` : '')}
           </div>
         </div>
       </div>
@@ -11240,7 +11247,7 @@ function renderBookShelf() {
   }).join('');
 }
 
-// 📖 독서 책장: 감상 전용 모달 (콘텐츠 보관함과 디자인 통일)
+// 📖 독서 책장: 감상 전용 모달
 function toggleBookQuickLogForm() {
   const form = document.getElementById('bookQuickLogForm');
   if (form) form.classList.toggle('hidden');
@@ -11286,20 +11293,20 @@ function openBookViewModal(id) {
     </div>
   `).join('') : '';
 
-  const ratingVal = parseFloat(b.rating) || 0;
+  const isFinished = b.status === 'completed' || b.status === 'stopped';
+  const ratingVal = isFinished ? (parseFloat(b.rating) || 0) : 0;
   const coverSrc = getBookCoverUrl(b);
   const tags = parseBookTags(b.tags);
+  const authorPubText = [b.author, b.publisher].filter(Boolean).join(' · ');
 
   modalEl.className = 'fixed inset-0 z-[80] bg-black/40 backdrop-blur-xs flex items-center justify-center p-4';
   modalEl.innerHTML = `
     <div class="bg-white rounded-2xl p-5 max-w-sm w-full shadow-xl max-h-[88vh] overflow-y-auto no-scrollbar flex flex-col relative space-y-3.5">
-      <!-- 상단 버튼 -->
       <div class="absolute top-4 right-4 flex gap-1.5">
         <button type="button" onclick="openBookEditFromView('${b.id}')" class="bg-stone-100 hover:bg-stone-200 text-stone-600 px-2 py-1.5 rounded-lg text-[10px] font-bold transition">✏️ 수정</button>
         <button type="button" onclick="document.getElementById('modalBookViewOnly').classList.add('hidden')" class="bg-stone-100 hover:bg-rose-100 hover:text-rose-500 text-stone-500 px-2 py-1.5 rounded-lg text-[10px] font-bold transition">✕ 닫기</button>
       </div>
 
-      <!-- 도서 헤더 -->
       <div class="flex gap-3.5 items-start pt-8 pb-3 border-b border-stone-100">
         <div class="w-20 h-28 rounded-lg border border-stone-200 shadow-sm shrink-0 overflow-hidden bg-stone-100 flex items-center justify-center">
           ${coverSrc ? `<img src="${coverSrc}" referrerpolicy="no-referrer" class="w-full h-full object-cover">` : `<span class="text-2xl">📖</span>`}
@@ -11312,7 +11319,7 @@ function openBookViewModal(id) {
           <h4 class="font-bold text-sm text-stone-800 leading-snug break-words">${b.title}</h4>
           <div class="flex items-center gap-1 flex-wrap text-[10px] text-stone-500">
             ${b.category ? `<span class="bg-stone-100 px-1.5 py-0.5 rounded font-medium">${b.category}</span>` : ''}
-            ${b.author ? `<span class="font-medium text-stone-600">${b.author}</span>` : ''}
+            ${authorPubText ? `<span class="font-medium text-stone-600">${authorPubText}</span>` : ''}
             ${b.totalPage ? `<span class="text-stone-400 font-mono">(${b.totalPage}p)</span>` : ''}
           </div>
           ${ratingVal > 0 ? `<div class="text-[11px] text-amber-500 font-bold">${getRatingStars(ratingVal)} <span class="text-stone-400">${ratingVal.toFixed(1)}</span></div>` : ''}
@@ -11320,7 +11327,6 @@ function openBookViewModal(id) {
         </div>
       </div>
 
-      <!-- 클릭 가능한 태그 / 서평 -->
       ${tags.length > 0 || b.review ? `
         <div class="bg-stone-50 border border-stone-100 p-3 rounded-xl space-y-2 text-xs">
           ${tags.length > 0 ? `
@@ -11332,7 +11338,6 @@ function openBookViewModal(id) {
         </div>
       ` : ''}
 
-      <!-- 독서 진도 기록 & 토글 버튼 -->
       <div class="space-y-2">
         <div class="flex items-center justify-between">
           <h4 class="text-[11px] font-bold text-stone-600">📜 독서 진도 기록 (${logs.length}건)</h4>
@@ -11359,7 +11364,6 @@ function openBookViewModal(id) {
         <div class="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">${logsHtml}</div>
       </div>
 
-      <!-- 인상깊은 구절 -->
       ${quotesHtml ? `
         <div class="bg-amber-50/50 border border-amber-100 p-3 rounded-xl">
           <h4 class="text-[11px] font-bold text-amber-900 mb-2">✍️ 인상깊은 구절</h4>
@@ -11394,13 +11398,7 @@ async function addBookReadingLog(bookId) {
 
   const timeRange = (startTime && endTime) ? `${startTime}~${endTime}` : '';
   const logId = 'log_' + Date.now();
-  const newLog = {
-    id: logId,
-    date: logDate,
-    amount: amount || '독서',
-    timeRange,
-    note
-  };
+  const newLog = { id: logId, date: logDate, amount: amount || '독서', timeRange, note };
 
   if (!Array.isArray(books[idx].history)) books[idx].history = [];
   books[idx].history.unshift(newLog);
@@ -11438,7 +11436,7 @@ function deleteBookReadingLog(bookId, logIdx) {
   openBookViewModal(bookId);
 }
 
-// 📖 독서 책장: 등록 & 수정 모달 제어
+// 📖 독서 책장: 등록 & 수정 모달 제어 (저자/출판사 분리 & 기본 평점 없음)
 function openBookModal() {
   const modal = document.getElementById('bookDetailModal');
   if (!modal) return;
@@ -11449,6 +11447,7 @@ function openBookModal() {
 
   document.getElementById('bookInputTitle').value = '';
   document.getElementById('bookInputAuthor').value = '';
+  if (document.getElementById('bookInputPublisher')) document.getElementById('bookInputPublisher').value = '';
   document.getElementById('bookCoverUrl').value = '';
   previewBookCoverFromUrl('');
 
@@ -11486,8 +11485,17 @@ function openBookEditModal(id) {
   document.getElementById('bookModalTitle').innerHTML = '<span>📚</span> 도서 정보 수정';
   document.getElementById('bookModalDeleteBtn')?.classList.remove('hidden');
 
+  let authorVal = b.author || '';
+  let publisherVal = b.publisher || '';
+  if (!publisherVal && authorVal.includes('/')) {
+    const parts = authorVal.split('/');
+    authorVal = parts[0].trim();
+    publisherVal = parts.slice(1).join('/').trim();
+  }
+
   document.getElementById('bookInputTitle').value = b.title || '';
-  document.getElementById('bookInputAuthor').value = b.author || '';
+  document.getElementById('bookInputAuthor').value = authorVal;
+  if (document.getElementById('bookInputPublisher')) document.getElementById('bookInputPublisher').value = publisherVal;
   document.getElementById('bookCoverUrl').value = existingCover;
   previewBookCoverFromUrl(existingCover);
 
@@ -11497,7 +11505,10 @@ function openBookEditModal(id) {
   if (document.getElementById('bookInputReread')) document.getElementById('bookInputReread').value = String(b.reread || '1');
   if (document.getElementById('bookInputStartDate')) document.getElementById('bookInputStartDate').value = b.startDate || '';
   if (document.getElementById('bookInputEndDate')) document.getElementById('bookInputEndDate').value = b.endDate || '';
-  if (document.getElementById('bookInputRating')) document.getElementById('bookInputRating').value = String(b.rating ?? '0');
+  if (document.getElementById('bookInputRating')) {
+    const isFin = b.status === 'completed' || b.status === 'stopped';
+    document.getElementById('bookInputRating').value = isFin ? String(b.rating ?? '0') : '0';
+  }
   if (document.getElementById('bookInputTags')) document.getElementById('bookInputTags').value = b.tags || '';
 
   const reviewEl = document.getElementById('bookInputReview');
@@ -11598,19 +11609,24 @@ function saveBookMaster() {
   }
 
   const coverVal = document.getElementById('bookCoverUrl')?.value.trim() || '';
+  const statusVal = document.getElementById('bookInputStatus')?.value || 'reading';
+  const rawRating = document.getElementById('bookInputRating')?.value || '0';
+  const finalRating = (statusVal === 'completed' || statusVal === 'stopped') ? rawRating : '0';
+
   const editId = document.getElementById('bookEditId')?.value || '';
   const books = [...getBooksMaster()];
 
   const payload = {
     title,
     author: document.getElementById('bookInputAuthor')?.value.trim() || '',
+    publisher: document.getElementById('bookInputPublisher')?.value.trim() || '',
     category: document.getElementById('bookInputCategory')?.value || '소설·문학',
-    status: document.getElementById('bookInputStatus')?.value || 'reading',
+    status: statusVal,
     totalPage: document.getElementById('bookInputTotalPage')?.value.trim() || '',
     reread: document.getElementById('bookInputReread')?.value || '1',
     startDate: document.getElementById('bookInputStartDate')?.value || '',
     endDate: document.getElementById('bookInputEndDate')?.value || '',
-    rating: document.getElementById('bookInputRating')?.value || '0',
+    rating: finalRating,
     tags: document.getElementById('bookInputTags')?.value.trim() || '',
     review: document.getElementById('bookInputReview')?.value.trim() || '',
     cover: coverVal,
@@ -11784,11 +11800,11 @@ function renderMediaShelf() {
     }
   });
 
-  const ratedItems = items.filter(i => parseFloat(i.rating) > 0);
+const ratedItems = items.filter(i => (i.status === 'completed' || i.status === 'stopped') && parseFloat(i.rating) > 0);
   const avgRating = ratedItems.length > 0
     ? (ratedItems.reduce((acc, cur) => acc + parseFloat(cur.rating), 0) / ratedItems.length).toFixed(1)
     : '0.0';
-
+      
   const elYear = document.getElementById('mediaStatCompletedYear');
   const elMonth = document.getElementById('mediaStatLogsMonth');
   const elAvg = document.getElementById('mediaStatAvgRating');
@@ -11846,7 +11862,18 @@ function renderMediaShelf() {
   container.innerHTML = filtered.map(item => {
     const latestLog = (item.logs && item.logs.length > 0) ? item.logs[0] : null;
     const sig = signalIcons[item.signal] || '';
-    const ratingVal = parseFloat(item.rating) || 0;
+    const isFinished = item.status === 'completed' || item.status === 'stopped';
+    const ratingVal = isFinished ? (parseFloat(item.rating) || 0) : 0;
+        <div class="flex items-center justify-between text-[10px]">
+            <span>
+              ${isFinished
+                ? (ratingVal > 0 ? `<span class="text-amber-500 font-medium">${getRatingStars(ratingVal)} ${ratingVal.toFixed(1)}</span>` : '<span class="text-stone-300">별점 미등록</span>')
+                : ''}
+            </span>
+            ${latestLog
+              ? `<span class="text-indigo-700 bg-indigo-50 px-1.5 py-0.2 rounded font-semibold truncate max-w-[115px]">최근: ${latestLog.episode}</span>`
+              : (item.wishMemo ? `<span class="text-stone-400 truncate max-w-[115px]">💡 ${item.wishMemo}</span>` : '')}
+          </div>
     const rewatchBadge = item.rewatch === 'ongoing'
       ? `<span class="text-[9px] bg-teal-50 text-teal-700 border border-teal-200 px-1 rounded font-bold">🔄상시</span>`
       : (parseInt(item.rewatch, 10) >= 2
@@ -12126,7 +12153,8 @@ function openMediaViewModal(id) {
     </div>
   `).join('') : '<p class="text-[11px] text-stone-400 py-3 text-center">아직 기록된 회차별 감상이 없어요 🎬</p>';
 
-  const ratingVal = parseFloat(item.rating) || 0;
+  const isFinished = item.status === 'completed' || item.status === 'stopped';
+  const ratingVal = isFinished ? (parseFloat(item.rating) || 0) : 0;
   const isYt = isYoutubeMedia(item);
   const coverSrc = formatMediaCoverUrl(item.cover);
 
@@ -12605,3 +12633,296 @@ renderCalendar = function() {
     bottomBar.innerHTML = icons;
   });
 };
+
+// -------------------------------------------------------------------------
+// 9. 독서 책장 & 콘텐츠 보관함: 인터랙티브 연말/월별/명예의 전당 통계 모달
+// -------------------------------------------------------------------------
+let currentStatsDomain = 'book';
+let currentStatsMode = 'year';
+let currentStatsYear = '';
+let currentStatsYearTab = 'stack';
+
+function openStatsSummaryModal(domain, mode = 'year') {
+  currentStatsDomain = domain;
+  currentStatsMode = mode;
+  currentStatsYear = currentDate.slice(0, 4);
+  currentStatsYearTab = 'stack';
+
+  let modalEl = document.getElementById('modalStatsSummary');
+  if (!modalEl) {
+    modalEl = document.createElement('div');
+    modalEl.id = 'modalStatsSummary';
+    document.body.appendChild(modalEl);
+  }
+  renderStatsSummaryModal();
+  modalEl.classList.remove('hidden');
+}
+
+function setStatsModalYear(yr) {
+  currentStatsYear = yr;
+  renderStatsSummaryModal();
+}
+
+function setStatsModalYearTab(tab) {
+  currentStatsYearTab = tab;
+  renderStatsSummaryModal();
+}
+
+function openItemFromStats(domain, id) {
+  document.getElementById('modalStatsSummary')?.classList.add('hidden');
+  if (domain === 'book') {
+    openBookViewModal(id);
+  } else {
+    openMediaViewModal(id);
+  }
+}
+
+function renderStatsSummaryModal() {
+  const modalEl = document.getElementById('modalStatsSummary');
+  if (!modalEl) return;
+
+  const isBook = currentStatsDomain === 'book';
+  const rawList = isBook ? getBooksMaster() : (window.mingleMediaList || []);
+  const unit = isBook ? '권' : '편';
+  const accentBtn = isBook ? 'bg-emerald-600 text-white' : 'bg-indigo-600 text-white';
+  const accentSoft = isBook ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-indigo-50 text-indigo-800 border-indigo-200';
+
+  const thisYear = currentDate.slice(0, 4);
+  const thisMonth = currentDate.slice(0, 7);
+
+  // 연도 목록 수집
+  const yearSet = new Set([thisYear]);
+  rawList.forEach(item => {
+    if (item.endDate && item.endDate.length >= 4) yearSet.add(item.endDate.slice(0, 4));
+    if (item.startDate && item.startDate.length >= 4) yearSet.add(item.startDate.slice(0, 4));
+  });
+  const years = Array.from(yearSet).sort((a, b) => b.localeCompare(a));
+  if (!years.includes(currentStatsYear)) currentStatsYear = years[0] || thisYear;
+
+  let headerTitle = '';
+  let bodyHtml = '';
+
+  if (currentStatsMode === 'year') {
+    headerTitle = isBook ? '📚 연간 독서 결산' : '📺 연간 감상 결산';
+
+    const yearCompleted = rawList.filter(item => {
+      if (item.status !== 'completed') return false;
+      const refDate = item.endDate || item.startDate || thisYear;
+      return String(refDate).startsWith(currentStatsYear);
+    }).sort((a, b) => (a.endDate || a.startDate || '').localeCompare(b.endDate || b.startDate || ''));
+
+    // 귀여운 누적 환산 메시지
+    let funSummary = '';
+    if (isBook) {
+      const totalPages = yearCompleted.reduce((sum, b) => sum + (parseInt(b.totalPage, 10) || 0), 0);
+      const breadCount = (totalPages / 600).toFixed(1);
+      funSummary = totalPages > 0
+        ? `총 <b>${totalPages.toLocaleString()}p</b> · 식빵 약 <b>${breadCount}봉지</b> 높이 🍞`
+        : `올해 완독한 책 <b>${yearCompleted.length}권</b>이 차곡차곡 쌓였어요 📚`;
+    } else {
+      funSummary = `올해 완주한 작품 <b>${yearCompleted.length}편</b> · 팝콘 <b>${yearCompleted.length}통</b> 클리어 🍿`;
+    }
+
+    const spinePalettes = isBook
+      ? [
+          'bg-emerald-100/90 border-emerald-200 text-emerald-950',
+          'bg-amber-100/90 border-amber-200 text-amber-950',
+          'bg-rose-100/90 border-rose-200 text-rose-950',
+          'bg-teal-100/90 border-teal-200 text-teal-950',
+          'bg-orange-100/90 border-orange-200 text-orange-950'
+        ]
+      : [
+          'bg-indigo-100/90 border-indigo-200 text-indigo-950',
+          'bg-purple-100/90 border-purple-200 text-purple-950',
+          'bg-sky-100/90 border-sky-200 text-sky-950',
+          'bg-pink-100/90 border-pink-200 text-pink-950',
+          'bg-amber-100/90 border-amber-200 text-amber-950'
+        ];
+
+    let tabContentHtml = '';
+    if (yearCompleted.length === 0) {
+      tabContentHtml = `
+        <div class="bg-stone-50 rounded-xl p-8 text-center text-stone-400 text-xs border border-stone-200">
+          <p>${currentStatsYear}년에 완독·완주한 기록이 아직 없어요 ✨</p>
+        </div>
+      `;
+    } else if (currentStatsYearTab === 'stack') {
+      // 🧱 북적북적 스타일 쌓아보기
+      const widths = ['w-[88%]', 'w-[95%]', 'w-[84%]', 'w-[92%]', 'w-[97%]', 'w-[86%]'];
+      const stackHtml = yearCompleted.map((item, idx) => {
+        const colorCls = spinePalettes[idx % spinePalettes.length];
+        const wCls = widths[idx % widths.length];
+        const pages = parseInt(item.totalPage, 10) || 0;
+        const padCls = isBook && pages >= 450 ? 'py-3' : (isBook && pages >= 280 ? 'py-2.5' : 'py-2');
+        const subBadge = isBook
+          ? (pages > 0 ? `${pages}p` : (item.author || ''))
+          : (item.category || '');
+
+        return `
+          <button type="button" onclick="openItemFromStats('${currentStatsDomain}', '${item.id}')" class="${wCls} ${colorCls} ${padCls} px-3.5 rounded-xl border shadow-2xs flex items-center justify-between gap-2 text-left hover:scale-[1.01] transition">
+            <span class="font-bold text-[11px] truncate">${item.title}</span>
+            ${subBadge ? `<span class="text-[9px] opacity-70 font-mono shrink-0">${subBadge}</span>` : ''}
+          </button>
+        `;
+      }).join('');
+
+      tabContentHtml = `
+        <div class="bg-stone-50/80 border border-stone-100 rounded-2xl p-4 flex flex-col items-center">
+          <div class="text-center mb-3">
+            <span class="inline-block bg-white border border-stone-200 rounded-full px-3 py-1 text-[11px] text-stone-700 shadow-2xs">${funSummary}</span>
+            <div class="text-2xl mt-2">${isBook ? '🐱📚' : '🍿🎬'}</div>
+          </div>
+          <div class="w-full flex flex-col-reverse items-center gap-1 max-h-64 overflow-y-auto py-1">
+            ${stackHtml}
+          </div>
+          <div class="w-full h-2 bg-stone-200 rounded-full mt-1.5"></div>
+        </div>
+      `;
+    } else {
+      // 📅 책책 스타일 월별 보기
+      const byMonth = {};
+      yearCompleted.forEach(item => {
+        const refDate = item.endDate || item.startDate || '';
+        const m = refDate.length >= 7 ? refDate.slice(5, 7) : '기타';
+        if (!byMonth[m]) byMonth[m] = [];
+        byMonth[m].push(item);
+      });
+
+      const monthKeys = Object.keys(byMonth).sort((a, b) => b.localeCompare(a));
+      tabContentHtml = `
+        <div class="space-y-3 max-h-72 overflow-y-auto pr-0.5">
+          ${monthKeys.map(m => {
+            const list = byMonth[m];
+            const mLabel = m === '기타' ? '날짜 미지정' : `${parseInt(m, 10)}월`;
+            return `
+              <div class="bg-stone-50 border border-stone-200/80 rounded-xl p-3 space-y-2">
+                <div class="flex items-center justify-between">
+                  <span class="font-bold text-xs text-stone-800">🗓️ ${mLabel}</span>
+                  <span class="text-[10px] font-bold px-2 py-0.5 rounded-full border ${accentSoft}">${list.length}${unit}</span>
+                </div>
+                <div class="space-y-1.5">
+                  ${list.map((item, idx) => {
+                    const coverSrc = isBook ? getBookCoverUrl(item) : formatMediaCoverUrl(item.cover);
+                    const rVal = parseFloat(item.rating) || 0;
+                    return `
+                      <div onclick="openItemFromStats('${currentStatsDomain}', '${item.id}')" class="bg-white p-2 rounded-lg border border-stone-200/80 flex items-center gap-2.5 cursor-pointer hover:border-stone-400 transition">
+                        <div class="w-8 h-10 rounded bg-stone-100 border border-stone-200 overflow-hidden shrink-0 flex items-center justify-center">
+                          ${coverSrc ? `<img src="${coverSrc}" referrerpolicy="no-referrer" class="w-full h-full object-cover">` : `<span class="text-xs">${isBook ? '📖' : '🎬'}</span>`}
+                        </div>
+                        <div class="flex-1 min-w-0">
+                          <div class="font-bold text-[11px] text-stone-800 truncate">${item.title}</div>
+                          <div class="text-[9px] text-stone-400 flex items-center gap-1.5">
+                            <span>${item.endDate || item.startDate || ''}</span>
+                            ${rVal > 0 ? `<span class="text-amber-500 font-bold">⭐ ${rVal.toFixed(1)}</span>` : ''}
+                          </div>
+                        </div>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }
+
+    bodyHtml = `
+      <div class="flex items-center justify-between gap-2">
+        <select onchange="setStatsModalYear(this.value)" class="bg-stone-100 border border-stone-200 rounded-xl px-2.5 py-1 text-xs font-extrabold text-stone-800 cursor-pointer">
+          ${years.map(y => `<option value="${y}" ${y === currentStatsYear ? 'selected' : ''}>${y}년 (${rawList.filter(i => i.status === 'completed' && String(i.endDate || i.startDate || thisYear).startsWith(y)).length}${unit})</option>`).join('')}
+        </select>
+        <div class="flex bg-stone-100 p-0.5 rounded-xl text-[11px]">
+          <button type="button" onclick="setStatsModalYearTab('stack')" class="px-2.5 py-1 rounded-lg font-bold transition ${currentStatsYearTab === 'stack' ? accentBtn : 'text-stone-500'}">🧱 쌓아보기</button>
+          <button type="button" onclick="setStatsModalYearTab('monthly')" class="px-2.5 py-1 rounded-lg font-bold transition ${currentStatsYearTab === 'monthly' ? accentBtn : 'text-stone-500'}">📅 월별 보기</button>
+        </div>
+      </div>
+      ${tabContentHtml}
+    `;
+  } else if (currentStatsMode === 'month') {
+    const mNum = parseInt(thisMonth.slice(5, 7), 10);
+    headerTitle = isBook ? `📖 ${mNum}월 독서 모아보기` : `🎬 ${mNum}월 감상 모아보기`;
+
+    const monthItems = rawList.filter(item => {
+      const logsArr = isBook ? (item.history || []) : (item.logs || []);
+      const hasLogInMonth = logsArr.some(l => l.date && l.date.startsWith(thisMonth));
+      const dateMatch = item.status !== 'wish' && ((item.endDate && item.endDate.startsWith(thisMonth)) || (item.startDate && item.startDate.startsWith(thisMonth)));
+      return hasLogInMonth || dateMatch;
+    });
+
+    bodyHtml = monthItems.length === 0 ? `
+      <div class="bg-stone-50 rounded-xl p-8 text-center text-stone-400 text-xs border border-stone-200">
+        <p>이번 달(${mNum}월)에 기록된 활동이 아직 없어요 ✨</p>
+      </div>
+    ` : `
+      <div class="space-y-2 max-h-80 overflow-y-auto pr-0.5">
+        ${monthItems.map(item => {
+          const coverSrc = isBook ? getBookCoverUrl(item) : formatMediaCoverUrl(item.cover);
+          const logsArr = isBook ? (item.history || []) : (item.logs || []);
+          const monthLogs = logsArr.filter(l => l.date && l.date.startsWith(thisMonth));
+          const isFin = item.status === 'completed' || item.status === 'stopped';
+          const rVal = isFin ? (parseFloat(item.rating) || 0) : 0;
+
+          return `
+            <div onclick="openItemFromStats('${currentStatsDomain}', '${item.id}')" class="p-2.5 bg-stone-50 hover:bg-white rounded-xl border border-stone-200 flex items-center gap-3 cursor-pointer transition">
+              <div class="w-11 h-14 rounded-lg bg-white border border-stone-200 overflow-hidden shrink-0 flex items-center justify-center">
+                ${coverSrc ? `<img src="${coverSrc}" referrerpolicy="no-referrer" class="w-full h-full object-cover">` : `<span>${isBook ? '📖' : '🎬'}</span>`}
+              </div>
+              <div class="flex-1 min-w-0 space-y-0.5">
+                <div class="font-bold text-xs text-stone-800 truncate">${item.title}</div>
+                <div class="text-[10px] text-stone-500">
+                  ${monthLogs.length > 0
+                    ? `이번 달 ${monthLogs.length}회 기록 (${monthLogs.map(l => isBook ? l.amount : l.episode).filter(Boolean).join(', ')})`
+                    : (item.endDate ? `완주·완독: ${item.endDate}` : `시작일: ${item.startDate}`)}
+                </div>
+                ${rVal > 0 ? `<div class="text-[10px] text-amber-500 font-bold">${getRatingStars(rVal)} ${rVal.toFixed(1)}</div>` : ''}
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  } else {
+    headerTitle = isBook ? '🏆 독서 명예의 전당 (별점순)' : '🏆 감상 명예의 전당 (별점순)';
+    const ranked = rawList
+      .filter(item => (item.status === 'completed' || item.status === 'stopped') && parseFloat(item.rating) > 0)
+      .sort((a, b) => parseFloat(b.rating) - parseFloat(a.rating));
+
+    const medals = ['🥇', '🥈', '🥉'];
+    bodyHtml = ranked.length === 0 ? `
+      <div class="bg-stone-50 rounded-xl p-8 text-center text-stone-400 text-xs border border-stone-200">
+        <p>완독·완주 후 별점을 매긴 작품이 아직 없어요 ⭐</p>
+      </div>
+    ` : `
+      <div class="space-y-2 max-h-80 overflow-y-auto pr-0.5">
+        ${ranked.map((item, idx) => {
+          const coverSrc = isBook ? getBookCoverUrl(item) : formatMediaCoverUrl(item.cover);
+          const rVal = parseFloat(item.rating) || 0;
+          return `
+            <div onclick="openItemFromStats('${currentStatsDomain}', '${item.id}')" class="p-2.5 bg-stone-50 hover:bg-white rounded-xl border border-stone-200 flex items-center gap-2.5 cursor-pointer transition">
+              <span class="w-5 text-center font-extrabold text-xs text-stone-500 shrink-0">${medals[idx] || (idx + 1)}</span>
+              <div class="w-10 h-12 rounded-lg bg-white border border-stone-200 overflow-hidden shrink-0 flex items-center justify-center">
+                ${coverSrc ? `<img src="${coverSrc}" referrerpolicy="no-referrer" class="w-full h-full object-cover">` : `<span>${isBook ? '📖' : '🎬'}</span>`}
+              </div>
+              <div class="flex-1 min-w-0">
+                <div class="font-bold text-xs text-stone-800 truncate">${item.title}</div>
+                <div class="text-[10px] text-amber-500 font-bold">${getRatingStars(rVal)} ${rVal.toFixed(1)}</div>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  }
+
+  modalEl.className = 'fixed inset-0 z-[85] bg-black/40 backdrop-blur-xs flex items-center justify-center p-4';
+  modalEl.innerHTML = `
+    <div class="bg-white rounded-2xl p-5 max-w-sm w-full shadow-xl max-h-[88vh] overflow-y-auto no-scrollbar flex flex-col space-y-3.5">
+      <div class="flex items-center justify-between border-b border-stone-100 pb-2.5">
+        <h3 class="text-xs font-extrabold text-stone-800">${headerTitle}</h3>
+        <button type="button" onclick="document.getElementById('modalStatsSummary').classList.add('hidden')" class="bg-stone-100 hover:bg-rose-100 hover:text-rose-500 text-stone-500 px-2 py-1 rounded-lg text-[10px] font-bold transition">✕ 닫기</button>
+      </div>
+      ${bodyHtml}
+    </div>
+  `;
+}
