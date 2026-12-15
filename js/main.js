@@ -11039,23 +11039,38 @@ let currentBookCategoryFilter = '전체';
 let currentBookSubFilter = 'all';
 let currentBookTagFilter = '';
 
-function extractOriginalCoverUrl(url) {
+function normalizeCoverUrl(url) {
   const clean = (url || '').trim();
   if (!clean) return '';
-  try {
-    if (clean.includes('search.pstatic.net') && clean.includes('src=')) {
-      const u = new URL(clean);
-      const orig = u.searchParams.get('src');
-      if (orig) return decodeURIComponent(orig);
-    }
-  } catch (e) {}
+  if (
+    clean.startsWith('http://') ||
+    clean.includes('blogfiles.naver.net') ||
+    clean.includes('postfiles.naver.net')
+  ) {
+    return `https://wsrv.nl/?url=${encodeURIComponent(clean)}`;
+  }
   return clean;
+}
+
+function extractOriginalCoverUrl(url) {
+  return normalizeCoverUrl(url);
+}
+
+function handleCoverImgError(img) {
+  if (!img) return;
+  const orig = img.dataset.origSrc || img.src;
+  if (!img.dataset.retriedProxy && orig && !orig.includes('wsrv.nl')) {
+    img.dataset.retriedProxy = '1';
+    img.src = `https://wsrv.nl/?url=${encodeURIComponent(orig)}`;
+    return;
+  }
+  img.style.display = 'none';
 }
 
 function getBookCoverUrl(b) {
   if (!b) return '';
   const raw = b.cover || b.coverUrl || b.thumbnail || b.image || '';
-  return extractOriginalCoverUrl(raw);
+  return normalizeCoverUrl(raw);
 }
 
 function parseBookTags(tagStr) {
@@ -11123,14 +11138,19 @@ function calcBookProgressPercent(b) {
 }
 
 function previewBookCoverFromUrl(url) {
-  const clean = extractOriginalCoverUrl(url);
+  const clean = normalizeCoverUrl(url);
   const coverImg = document.getElementById('bookPreviewCover');
   const icon = document.getElementById('bookPreviewIcon');
   const text = document.getElementById('bookPreviewText');
   if (!coverImg) return;
 
   coverImg.setAttribute('referrerpolicy', 'no-referrer');
+  coverImg.dataset.origSrc = clean;
+  delete coverImg.dataset.retriedProxy;
+  coverImg.onerror = function() { handleCoverImgError(this); };
+
   if (clean) {
+    coverImg.style.display = '';
     coverImg.src = clean;
     coverImg.classList.remove('hidden');
     if (icon) icon.classList.add('hidden');
@@ -11330,8 +11350,8 @@ function renderBookShelf() {
       <div onclick="openBookViewModal('${b.id}')" class="p-3 bg-white rounded-xl border border-stone-200 shadow-2xs hover:border-emerald-300 transition-all cursor-pointer flex items-center gap-3">
         <div class="w-16 h-16 rounded-lg border border-stone-200 bg-stone-100 shrink-0 overflow-hidden relative flex items-center justify-center">
           ${coverSrc
-            ? `<img src="${coverSrc}" referrerpolicy="no-referrer" class="absolute inset-0 w-full h-full object-cover blur-[3px] opacity-35 scale-110 pointer-events-none" onerror="this.style.display='none'">
-               <img src="${coverSrc}" referrerpolicy="no-referrer" class="relative z-10 w-full h-full object-contain" onerror="this.style.display='none'">`
+            ? `<img src="${coverSrc}" referrerpolicy="no-referrer" data-orig-src="${coverSrc}" class="absolute inset-0 w-full h-full object-cover blur-[3px] opacity-35 scale-110 pointer-events-none" onerror="handleCoverImgError(this)">
+               <img src="${coverSrc}" referrerpolicy="no-referrer" data-orig-src="${coverSrc}" class="relative z-10 w-full h-full object-contain" onerror="handleCoverImgError(this)">`
             : `<span class="text-lg">📖</span>`}
         </div>
         <div class="flex-1 min-w-0 flex flex-col justify-between gap-1">
@@ -11571,8 +11591,7 @@ function openBookViewModal(id) {
       <!-- 도서 헤더 -->
       <div class="flex gap-3.5 items-start pb-3 border-b border-stone-100">
         <div class="w-20 h-28 rounded-lg border border-stone-200 shadow-sm shrink-0 overflow-hidden bg-stone-100 flex items-center justify-center">
-          ${coverSrc ? `<img src="${coverSrc}" referrerpolicy="no-referrer" class="w-full h-full object-cover">` : `<span class="text-2xl">📖</span>`}
-        </div>
+          ${coverSrc ? `<img src="${coverSrc}" referrerpolicy="no-referrer" data-orig-src="${coverSrc}" class="w-full h-full object-cover" onerror="handleCoverImgError(this)">` : `<span class="text-2xl">📖</span>`}        </div>
         <div class="flex-1 space-y-1.5 min-w-0">
           <div class="flex flex-wrap gap-1">
             ${statusBadges[b.status] || statusBadges.reading}
