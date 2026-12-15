@@ -11247,12 +11247,17 @@ function renderMediaShelf() {
   const thisYear = currentDate.slice(0, 4);
   const thisMonth = currentDate.slice(0, 7);
   const completedThisYear = items.filter(i => i.status === 'completed' && (!i.endDate || i.endDate.startsWith(thisYear))).length;
+
   let monthLogsCount = 0;
   items.forEach(i => {
-    (i.logs || []).forEach(l => {
-      if (l.date && l.date.startsWith(thisMonth)) monthLogsCount++;
-    });
+    const logsInMonth = (i.logs || []).filter(l => l.date && l.date.startsWith(thisMonth)).length;
+    if (logsInMonth > 0) {
+      monthLogsCount += logsInMonth;
+    } else if (i.status !== 'wish' && ((i.endDate && i.endDate.startsWith(thisMonth)) || (i.startDate && i.startDate.startsWith(thisMonth)))) {
+      monthLogsCount += 1;
+    }
   });
+
   const ratedItems = items.filter(i => parseFloat(i.rating) > 0);
   const avgRating = ratedItems.length > 0
     ? (ratedItems.reduce((acc, cur) => acc + parseFloat(cur.rating), 0) / ratedItems.length).toFixed(1)
@@ -11283,10 +11288,10 @@ function renderMediaShelf() {
   }
 
   const statusBadges = {
-    wish: '<span class="bg-stone-100 text-stone-600 border border-stone-200 text-[9px] px-1.5 py-0.2 rounded font-bold">위시 👀</span>',
-    watching: '<span class="bg-indigo-50 text-indigo-800 border border-indigo-200 text-[9px] px-1.5 py-0.2 rounded font-bold">보는 중 ▶️</span>',
-    completed: '<span class="bg-amber-50 text-amber-900 border border-amber-200 text-[9px] px-1.5 py-0.2 rounded font-bold">완주 🏆</span>',
-    stopped: '<span class="bg-rose-50 text-rose-800 border border-rose-200 text-[9px] px-1.5 py-0.2 rounded font-bold">보류·하차</span>'
+    wish: '<span class="bg-stone-100 text-stone-600 border border-stone-200 text-[9px] px-1.5 py-0.2 rounded font-bold shrink-0">위시 👀</span>',
+    watching: '<span class="bg-indigo-50 text-indigo-800 border border-indigo-200 text-[9px] px-1.5 py-0.2 rounded font-bold shrink-0">보는 중 ▶️</span>',
+    completed: '<span class="bg-amber-50 text-amber-900 border border-amber-200 text-[9px] px-1.5 py-0.2 rounded font-bold shrink-0">완주 🏆</span>',
+    stopped: '<span class="bg-rose-50 text-rose-800 border border-rose-200 text-[9px] px-1.5 py-0.2 rounded font-bold shrink-0">보류·하차</span>'
   };
 
   const signalIcons = { green: '🟢', yellow: '🟡', red: '🔴', none: '' };
@@ -11300,34 +11305,43 @@ function renderMediaShelf() {
       : '';
     const isYt = isYoutubeMedia(item);
     const coverSrc = formatMediaCoverUrl(item.cover);
-    const thumbBoxClass = isYt
-      ? 'w-24 aspect-video rounded-md border border-stone-200 bg-stone-100 shrink-0 overflow-hidden flex items-center justify-center self-center'
-      : 'w-12 h-16 rounded-md border border-stone-200 bg-stone-100 shrink-0 overflow-hidden flex items-center justify-center';
+
+    // 바깥 목록에 표시할 감상 날짜 계산
+    let dateText = '';
+    if (item.startDate && item.endDate && item.startDate !== item.endDate) {
+      dateText = `${item.startDate} ~ ${item.endDate}`;
+    } else if (item.endDate) {
+      dateText = item.endDate;
+    } else if (item.startDate) {
+      dateText = `${item.startDate}${item.status === 'watching' ? '~' : ''}`;
+    } else if (latestLog && latestLog.date) {
+      dateText = latestLog.date;
+    }
 
     return `
-      <div onclick="openMediaViewModal('${item.id}')" class="p-3 bg-white rounded-xl border border-stone-200 shadow-2xs hover:border-indigo-300 transition-all cursor-pointer flex gap-3">
-        <div class="${thumbBoxClass}">
+      <div onclick="openMediaViewModal('${item.id}')" class="p-3 bg-white rounded-xl border border-stone-200 shadow-2xs hover:border-indigo-300 transition-all cursor-pointer flex items-center gap-3">
+        <div class="w-16 h-16 rounded-lg border border-stone-200 bg-stone-100 shrink-0 overflow-hidden relative flex items-center justify-center">
           ${coverSrc
-            ? `<img src="${coverSrc}" class="w-full h-full object-cover" onerror="this.style.display='none'">`
+            ? `<img src="${coverSrc}" class="absolute inset-0 w-full h-full object-cover blur-[3px] opacity-35 scale-110 pointer-events-none" onerror="this.style.display='none'">
+               <img src="${coverSrc}" class="relative z-10 w-full h-full object-contain" onerror="this.style.display='none'">`
             : `<span class="text-lg">${isYt ? '▶️' : '🎬'}</span>`}
         </div>
-        <div class="flex-1 min-w-0 flex flex-col justify-between">
-          <div>
-            <div class="flex items-center justify-between gap-1">
-              <h4 class="font-bold text-xs text-stone-800 truncate">${sig ? sig + ' ' : ''}${item.title}</h4>
-              ${statusBadges[item.status] || ''}
-            </div>
-            <div class="flex items-center gap-1 flex-wrap mt-0.5 text-[10px] text-stone-500">
-              <span class="bg-stone-100 px-1.5 py-0.2 rounded font-medium">${item.category || '드라마'}</span>
-              <span class="bg-indigo-50/70 text-indigo-700 px-1.5 py-0.2 rounded font-semibold">${item.platform || 'OTT'}</span>
-              ${rewatchBadge}
-            </div>
+        <div class="flex-1 min-w-0 flex flex-col justify-between gap-1">
+          <div class="flex items-center justify-between gap-1">
+            <h4 class="font-bold text-xs text-stone-800 truncate">${sig ? sig + ' ' : ''}${item.title}</h4>
+            ${statusBadges[item.status] || ''}
           </div>
-          <div class="flex items-center justify-between mt-1.5 text-[10px]">
+          <div class="flex items-center gap-1 flex-wrap text-[10px] text-stone-500">
+            <span class="bg-stone-100 px-1.5 py-0.2 rounded font-medium">${item.category || '드라마'}</span>
+            <span class="bg-indigo-50/70 text-indigo-700 px-1.5 py-0.2 rounded font-semibold">${item.platform || 'OTT'}</span>
+            ${rewatchBadge}
+            ${dateText ? `<span class="text-[9px] text-stone-400 font-mono ml-0.5">📅 ${dateText}</span>` : ''}
+          </div>
+          <div class="flex items-center justify-between text-[10px]">
             <span class="text-amber-500 font-medium">${ratingVal > 0 ? getRatingStars(ratingVal) + ' ' + ratingVal.toFixed(1) : '<span class="text-stone-300">별점 미등록</span>'}</span>
             ${latestLog
-              ? `<span class="text-indigo-700 bg-indigo-50 px-1.5 py-0.2 rounded font-semibold truncate max-w-[120px]">최근: ${latestLog.episode}</span>`
-              : (item.wishMemo ? `<span class="text-stone-400 truncate max-w-[120px]">💡 ${item.wishMemo}</span>` : '')}
+              ? `<span class="text-indigo-700 bg-indigo-50 px-1.5 py-0.2 rounded font-semibold truncate max-w-[115px]">최근: ${latestLog.episode}</span>`
+              : (item.wishMemo ? `<span class="text-stone-400 truncate max-w-[115px]">💡 ${item.wishMemo}</span>` : '')}
           </div>
         </div>
       </div>
