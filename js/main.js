@@ -15598,3 +15598,445 @@ window.addEventListener('DOMContentLoaded', () => {
     if (typeof subscribeMinglelimData === 'function') subscribeMinglelimData();
   }, 400);
 });
+
+// =========================================================================
+// 📅 월간 달력(일정 탭) 고도화: 3단 고정 슬롯 · 보기 모드 전환 · 날씨/무드 실시간 연동
+// =========================================================================
+let mingleCalViewMode = 'default'; // 'default' | 'weather_mood' | 'ootd'
+let mingleCalSelectedDateKey = null;
+let mingleCalSearchQuery = '';
+let mingleCalSearchOpen = false;
+window.mingleCalDaysCache = window.mingleCalDaysCache || {};
+let currentSubscribedCalYm = '';
+let unsubMingleCalDays = null;
+
+function extractCalEmoji(rawVal, kind = 'weather') {
+  const s = String(rawVal || '').trim();
+  if (!s) return '';
+
+  // 이미 이모지가 포함된 값이면 첫 이모지 추출 (예: "☀️ 맑음" -> "☀️")
+  const emojiMatch = s.match(/(\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*)/u);
+  if (emojiMatch && emojiMatch[1]) return emojiMatch[1];
+
+  const lower = s.toLowerCase();
+  if (kind === 'weather') {
+    if (lower.includes('맑') || lower.includes('sun') || lower.includes('clear')) return '☀️';
+    if (lower.includes('구름') || lower.includes('흐림') || lower.includes('cloud')) return '☁️';
+    if (lower.includes('비') || lower.includes('rain')) return '🌧️';
+    if (lower.includes('눈') || lower.includes('snow')) return '❄️';
+    if (lower.includes('바람') || lower.includes('wind')) return '🌬️';
+    if (lower.includes('번개') || lower.includes('천둥') || lower.includes('storm')) return '⛈️';
+    return '🌤️';
+  } else {
+    if (lower.includes('행복') || lower.includes('최고') || lower.includes('신남') || lower.includes('happy')) return '😄';
+    if (lower.includes('좋음') || lower.includes('기쁨') || lower.includes('뿌듯') || lower.includes('good')) return '😊';
+    if (lower.includes('설렘') || lower.includes('사랑') || lower.includes('love')) return '🥰';
+    if (lower.includes('평온') || lower.includes('무난') || lower.includes('보통') || lower.includes('soso')) return '🙂';
+    if (lower.includes('피곤') || lower.includes('졸림') || lower.includes('지침') || lower.includes('tired')) return '😴';
+    if (lower.includes('우울') || lower.includes('슬픔') || lower.includes('눈물') || lower.includes('sad')) return '😢';
+    if (lower.includes('화남') || lower.includes('짜증') || lower.includes('angry')) return '😤';
+    if (lower.includes('불안') || lower.includes('걱정') || lower.includes('anxious')) return '😰';
+    return '😊';
+  }
+}
+
+function subscribeMingleCalMonth(ym) {
+  if (!db || !ym || ym === currentSubscribedCalYm) return;
+  currentSubscribedCalYm = ym;
+
+  if (typeof unsubMingleCalDays === 'function') {
+    unsubMingleCalDays();
+    unsubMingleCalDays = null;
+  }
+
+  unsubMingleCalDays = db.collection('days')
+    .where(firebase.firestore.FieldPath.documentId(), '>=', `${ym}-01`)
+    .where(firebase.firestore.FieldPath.documentId(), '<=', `${ym}-31`)
+    .onSnapshot(snapshot => {
+      snapshot.forEach(doc => {
+        window.mingleCalDaysCache[doc.id] = doc.data() || {};
+      });
+      enhanceMingleCalendarUI();
+    }, err => console.error('달력 월별 데이터 구독 오류:', err));
+}
+
+function setMingleCalViewMode(mode) {
+  mingleCalViewMode = mode;
+  enhanceMingleCalendarUI();
+}
+
+function toggleMingleCalSearch() {
+  mingleCalSearchOpen = !mingleCalSearchOpen;
+  if (!mingleCalSearchOpen) mingleCalSearchQuery = '';
+  enhanceMingleCalendarUI();
+  if (mingleCalSearchOpen) {
+    setTimeout(() => document.getElementById('mingleCalSearchInput')?.focus(), 30);
+  }
+}
+
+function onMingleCalSearchInput(val) {
+  mingleCalSearchQuery = val || '';
+  enhanceMingleCalendarUI();
+}
+
+function jumpMingleCalendarToToday() {
+  const now = new Date();
+  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  mingleCalSelectedDateKey = todayStr;
+
+  if (typeof jumpToRealToday === 'function') {
+    const prevTab = document.querySelector('#tab-schedule:not(.hidden)') ? 'schedule' : null;
+    jumpToRealToday();
+    if (prevTab && typeof switchTab === 'function') switchTab('schedule');
+  }
+  if (typeof origRenderAccountBookCalendar === 'function') {
+    origRenderAccountBookCalendar();
+  }
+  enhanceMingleCalendarUI();
+}
+
+function openDayFromCalendarBriefing(dateKey) {
+  if (!dateKey) return;
+  if (typeof switchTab === 'function') switchTab('day');
+  if (typeof loadDayData === 'function') {
+    loadDayData(dateKey);
+  } else if (typeof changeDateByOffset === 'function' && typeof currentDate === 'string') {
+    const diff = Math.round((new Date(dateKey) - new Date(currentDate)) / 86400000);
+    if (diff !== 0) changeDateByOffset(diff);
+  }
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function extractLegacyCalendarCellItems(cell, dayNum) {
+  if (cell.dataset.mlLegacyItems) {
+    try {
+      return JSON.parse(cell.dataset.mlLegacyItems);
+    } catch (e) {}
+  }
+
+  const rawTokens = [];
+  const ignoreSet = new Set([
+    String(dayNum),
+    '🌿', '🌱', '·', '•',
+    '☀️', '🌤️', '⛅', '🌥️', '☁️', '🌦️', '🌧️', '⛈️', '🌩️', '❄️', '🌨️', '💨', '🌬️', '🌫️', '🌈', '☔'
+  ]);
+
+  const walk = (node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const txt = node.textContent.trim();
+      if (txt && !ignoreSet.has(txt)) {
+        // 공백으로 붙어있는 이모지 분리 (예: "📖 🌿" -> "📖")
+        txt.split(/\s+/).forEach(part => {
+          const clean = part.trim();
+          if (clean && !ignoreSet.has(clean)) rawTokens.push(clean);
+        });
+      }
+      return;
+    }
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      // 배경 점(OOTD 컬러 원형 div/span) 제외
+      if (!node.textContent.trim()) return;
+      node.childNodes.forEach(walk);
+    }
+  };
+  walk(cell);
+
+  // 중복 제거 (예: 📖 두 번 나오는 현상 방지)
+  const deduped = [];
+  rawTokens.forEach(item => {
+    if (!deduped.includes(item)) deduped.push(item);
+  });
+
+  cell.dataset.mlLegacyItems = JSON.stringify(deduped);
+  return deduped;
+}
+
+function findMingleCalendarCard() {
+  const candidates = Array.from(document.querySelectorAll('div, section'));
+  for (const el of candidates) {
+    if (el.id === 'modalMinglelim' || el.closest('#modalMinglelim')) continue;
+    const txt = el.textContent || '';
+    if (/\d{4}\s*년\s*\d{1,2}\s*월/.test(txt) && txt.includes('일') && txt.includes('월') && txt.includes('화') && txt.includes('토')) {
+      const grid = Array.from(el.querySelectorAll('div')).find(d => d.className && d.className.includes('grid-cols-7') && d.children.length >= 28);
+      if (grid) {
+        return { card: el.closest('.bg-white, .rounded-2xl, .rounded-3xl') || el, grid };
+      }
+    }
+  }
+  return null;
+}
+
+function enhanceMingleCalendarUI() {
+  const found = findMingleCalendarCard();
+  if (!found) return;
+  const { card, grid } = found;
+
+  // 현재 표시 중인 연·월 파싱
+  const ymMatch = (card.textContent || '').match(/(\d{4})\s*년\s*(\d{1,2})\s*월/);
+  if (!ymMatch) return;
+  const year = parseInt(ymMatch[1], 10);
+  const month = parseInt(ymMatch[2], 10);
+  const ymStr = `${year}-${String(month).padStart(2, '0')}`;
+
+  subscribeMingleCalMonth(ymStr);
+
+  // 현재 열려 있는 '오늘' 탭 데이터도 최신 상태로 병합
+  if (typeof currentDate === 'string' && currentDate.startsWith(ymStr) && window.currentDayData) {
+    window.mingleCalDaysCache[currentDate] = {
+      ...(window.mingleCalDaysCache[currentDate] || {}),
+      ...window.currentDayData
+    };
+  }
+
+  // 1. 상단 컨트롤 바 (보기 모드 전환 칩 + 오늘 복귀 + 검색) 주입
+  let toolbar = document.getElementById('mingleCalEnhancedToolbar');
+  if (!toolbar) {
+    toolbar = document.createElement('div');
+    toolbar.id = 'mingleCalEnhancedToolbar';
+    grid.parentElement.insertBefore(toolbar, grid.previousElementSibling || grid);
+  }
+
+  const modeBtnClass = (m) => mingleCalViewMode === m
+    ? 'bg-stone-800 text-white border-stone-800 shadow-2xs'
+    : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100';
+
+  toolbar.className = 'mb-2.5 space-y-2';
+  toolbar.innerHTML = `
+    <div class="flex items-center justify-between gap-1.5">
+      <div class="flex items-center gap-1 overflow-x-auto no-scrollbar">
+        <button type="button" onclick="setMingleCalViewMode('default')" class="px-2.5 py-1 rounded-full text-[10px] font-bold border transition shrink-0 ${modeBtnClass('default')}">📅 기본</button>
+        <button type="button" onclick="setMingleCalViewMode('weather_mood')" class="px-2.5 py-1 rounded-full text-[10px] font-bold border transition shrink-0 ${modeBtnClass('weather_mood')}">🌤️ 날씨·무드</button>
+        <button type="button" onclick="setMingleCalViewMode('ootd')" class="px-2.5 py-1 rounded-full text-[10px] font-bold border transition shrink-0 ${modeBtnClass('ootd')}">👗 OOTD</button>
+      </div>
+      <div class="flex items-center gap-1 shrink-0">
+        <button type="button" onclick="jumpMingleCalendarToToday()" class="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-[10px] font-bold transition">오늘</button>
+        <button type="button" onclick="toggleMingleCalSearch()" class="px-2 py-1 rounded-lg ${mingleCalSearchOpen ? 'bg-stone-800 text-white' : 'bg-stone-100 text-stone-600 hover:bg-stone-200'} text-[10px] font-bold transition" title="일정·메모 검색">🔍</button>
+      </div>
+    </div>
+    ${mingleCalSearchOpen ? `
+      <div>
+        <input type="text" id="mingleCalSearchInput" value="${String(mingleCalSearchQuery).replace(/"/g, '&quot;')}" oninput="onMingleCalSearchInput(this.value)" placeholder="🔍 이번 달 일정, 코디, 메모 검색..." class="w-full bg-stone-50 border border-stone-200 rounded-xl px-3 py-1.5 text-[11px] text-stone-700 focus:outline-none focus:border-amber-400">
+      </div>
+    ` : ''}
+  `;
+
+  const now = new Date();
+  const realTodayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  if (!mingleCalSelectedDateKey) {
+    mingleCalSelectedDateKey = realTodayKey.startsWith(ymStr) ? realTodayKey : `${ymStr}-01`;
+  }
+
+  const q = mingleCalSearchQuery.trim().toLowerCase();
+
+  // 2. 각 날짜 셀 3단 고정 슬롯 렌더링
+  Array.from(grid.children).forEach((cell, idx) => {
+    const firstNumMatch = (cell.textContent || '').trim().match(/^(\d{1,2})\b/);
+    if (!firstNumMatch) return;
+    const dayNum = parseInt(firstNumMatch[1], 10);
+    if (isNaN(dayNum) || dayNum < 1 || dayNum > 31) return;
+
+    const dateKey = `${ymStr}-${String(dayNum).padStart(2, '0')}`;
+    const legacyItems = extractLegacyCalendarCellItems(cell, dayNum);
+    const dayDoc = window.mingleCalDaysCache[dateKey] || {};
+
+    const weatherEmoji = extractCalEmoji(dayDoc.weather, 'weather');
+    const moodEmoji = extractCalEmoji(dayDoc.mood, 'mood');
+    const ootdColor = (dayDoc.ootd && dayDoc.ootd.color) ? dayDoc.ootd.color : (dayDoc.ootdColor || '');
+    const ootdText = (dayDoc.ootd && (dayDoc.ootd.text || dayDoc.ootd.memo)) ? String(dayDoc.ootd.text || dayDoc.ootd.memo).trim() : '';
+    const memoText = String(dayDoc.memo || '').trim();
+
+    // 검색어 하이라이트 매칭 여부
+    let isSearchMatched = false;
+    if (q) {
+      const hay = [legacyItems.join(' '), ootdText, memoText, dayDoc.weather || '', dayDoc.mood || ''].join(' ').toLowerCase();
+      isSearchMatched = hay.includes(q);
+    }
+
+    const colIdx = idx % 7;
+    const isToday = dateKey === realTodayKey;
+    const isSelected = dateKey === mingleCalSelectedDateKey;
+
+    const dayColorClass = isToday
+      ? 'bg-amber-400 text-stone-900 px-1.5 py-0.2 rounded-full font-extrabold'
+      : (colIdx === 0 ? 'text-rose-500 font-bold' : (colIdx === 6 ? 'text-sky-500 font-bold' : 'text-stone-700 font-bold'));
+
+    cell.className = `min-h-[64px] rounded-xl border p-1 flex flex-col justify-between transition cursor-pointer select-none ${
+      isSelected
+        ? 'bg-amber-50/70 border-amber-400 ring-1 ring-amber-400'
+        : 'bg-stone-50/50 hover:bg-stone-100/70 border-stone-100'
+    } ${q && !isSearchMatched ? 'opacity-30' : ''}`;
+
+    // 셀 클릭 시 선택 날짜 갱신 및 하단 미니 브리핑 표시
+    cell.onclick = (e) => {
+      e.stopPropagation();
+      if (mingleCalSelectedDateKey === dateKey && e.detail === 2) {
+        openDayFromCalendarBriefing(dateKey);
+        return;
+      }
+      mingleCalSelectedDateKey = dateKey;
+      enhanceMingleCalendarUI();
+    };
+
+    if (mingleCalViewMode === 'weather_mood') {
+      cell.innerHTML = `
+        <div class="ml-cal-slot flex items-center justify-between w-full leading-none">
+          <span class="text-[10px] ${dayColorClass}">${dayNum}</span>
+        </div>
+        <div class="ml-cal-slot flex-1 flex items-center justify-center gap-0.5 text-sm leading-none">
+          ${(weatherEmoji || moodEmoji)
+            ? `<span>${weatherEmoji || ''}</span><span>${moodEmoji || ''}</span>`
+            : `<span class="text-[10px] text-stone-200">·</span>`}
+        </div>
+        <div class="ml-cal-slot h-2"></div>
+      `;
+    } else if (mingleCalViewMode === 'ootd') {
+      const shortOotd = ootdText.length > 3 ? ootdText.slice(0, 3) : ootdText;
+      cell.innerHTML = `
+        <div class="ml-cal-slot flex items-center justify-between w-full leading-none">
+          <span class="text-[10px] ${dayColorClass}">${dayNum}</span>
+        </div>
+        <div class="ml-cal-slot flex-1 flex flex-col items-center justify-center gap-0.5 overflow-hidden">
+          ${ootdColor
+            ? `<span class="w-4 h-4 rounded-full border border-black/15 shadow-2xs shrink-0" style="background-color:${ootdColor};"></span>`
+            : `<span class="text-[10px] text-stone-200">·</span>`}
+          ${shortOotd ? `<span class="text-[8px] text-stone-600 font-medium truncate max-w-full leading-none">${shortOotd}</span>` : ''}
+        </div>
+        <div class="ml-cal-slot h-2"></div>
+      `;
+    } else {
+      // 📅 기본 3단 고정 슬롯
+      const visibleItems = legacyItems.slice(0, 2);
+      const extraCount = legacyItems.length - visibleItems.length;
+
+      const midHtml = visibleItems.map(tok => {
+        if (tok === '휴일') {
+          return `<span class="bg-rose-100 text-rose-600 text-[8px] px-1 py-0.2 rounded font-bold leading-none shrink-0">휴일</span>`;
+        }
+        return `<span class="text-[11px] leading-none truncate max-w-[34px]">${tok}</span>`;
+      }).join('') + (extraCount > 0 ? `<span class="text-[8px] font-mono font-bold text-stone-400 leading-none">+${extraCount}</span>` : '');
+
+      cell.innerHTML = `
+        <!-- 1단: 날짜 + OOTD 점 -->
+        <div class="ml-cal-slot flex items-center justify-between w-full leading-none">
+          <span class="text-[10px] ${dayColorClass}">${dayNum}</span>
+          ${ootdColor
+            ? `<span class="w-2 h-2 rounded-full border border-black/15 shrink-0" style="background-color:${ootdColor};"></span>`
+            : `<span class="w-2 h-2"></span>`}
+        </div>
+        <!-- 2단: 대표 일정/기록 슬롯 (최대 2개 고정) -->
+        <div class="ml-cal-slot h-5 flex items-center justify-center gap-0.5 overflow-hidden w-full">
+          ${midHtml}
+        </div>
+        <!-- 3단: 날씨 + 무드 전용 슬롯 -->
+        <div class="ml-cal-slot h-3.5 flex items-center justify-center gap-1 text-[10px] leading-none w-full">
+          ${weatherEmoji ? `<span>${weatherEmoji}</span>` : ''}
+          ${moodEmoji ? `<span>${moodEmoji}</span>` : ''}
+        </div>
+      `;
+    }
+  });
+
+  // 3. 달력 바로 아래 '선택한 날 미니 브리핑 카드' 렌더링
+  renderMingleCalSelectedBriefing(card, grid);
+}
+
+function renderMingleCalSelectedBriefing(card, grid) {
+  let box = document.getElementById('mingleCalSelectedBriefingBox');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'mingleCalSelectedBriefingBox';
+    grid.parentElement.appendChild(box);
+  }
+
+  if (!mingleCalSelectedDateKey) {
+    box.className = 'hidden';
+    return;
+  }
+
+  const parts = mingleCalSelectedDateKey.split('-');
+  const dObj = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
+  const weekNames = ['일', '월', '화', '수', '목', '금', '토'];
+  const dateLabel = `${parseInt(parts[1], 10)}월 ${parseInt(parts[2], 10)}일 (${weekNames[dObj.getDay()]})`;
+
+  const dayDoc = window.mingleCalDaysCache[mingleCalSelectedDateKey] || {};
+  const weatherEmoji = extractCalEmoji(dayDoc.weather, 'weather');
+  const moodEmoji = extractCalEmoji(dayDoc.mood, 'mood');
+  const ootdColor = (dayDoc.ootd && dayDoc.ootd.color) ? dayDoc.ootd.color : (dayDoc.ootdColor || '');
+  const ootdText = (dayDoc.ootd && (dayDoc.ootd.text || dayDoc.ootd.memo)) ? String(dayDoc.ootd.text || dayDoc.ootd.memo).trim() : '';
+  const memoText = String(dayDoc.memo || '').trim();
+
+  // 해당 셀에서 추출한 일정 아이템 가져오기
+  let cellItems = [];
+  Array.from(grid.children).forEach(c => {
+    const m = (c.textContent || '').trim().match(/^(\d{1,2})\b/);
+    if (m && parseInt(m[1], 10) === parseInt(parts[2], 10) && c.dataset.mlLegacyItems) {
+      try { cellItems = JSON.parse(c.dataset.mlLegacyItems); } catch (e) {}
+    }
+  });
+
+  const badgesHtml = [
+    weatherEmoji ? `<span class="bg-sky-50 text-sky-800 border border-sky-200/80 px-1.5 py-0.5 rounded-md text-[10px] font-bold">${weatherEmoji} ${dayDoc.weather || ''}</span>` : '',
+    moodEmoji ? `<span class="bg-amber-50 text-amber-800 border border-amber-200/80 px-1.5 py-0.5 rounded-md text-[10px] font-bold">${moodEmoji} ${dayDoc.mood || ''}</span>` : '',
+    ootdColor ? `<span class="inline-flex items-center gap-1 bg-stone-100 text-stone-700 px-1.5 py-0.5 rounded-md text-[10px] font-bold"><span class="w-2.5 h-2.5 rounded-full border border-black/15" style="background-color:${ootdColor};"></span>${ootdText || 'OOTD'}</span>` : ''
+  ].filter(Boolean).join('');
+
+  box.className = 'mt-3 pt-3 border-t border-stone-100 flex items-center justify-between gap-2 text-xs';
+  box.innerHTML = `
+    <div class="min-w-0 flex-1 space-y-1">
+      <div class="flex items-center gap-1.5 flex-wrap">
+        <span class="font-bold text-stone-800 text-[11px]">📌 ${dateLabel}</span>
+        ${badgesHtml || '<span class="text-[10px] text-stone-400">기록된 날씨·무드 없음</span>'}
+      </div>
+      ${(cellItems.length > 0 || memoText) ? `
+        <p class="text-[11px] text-stone-600 truncate">
+          ${cellItems.length > 0 ? `<span class="font-bold text-stone-700 mr-1.5">[${cellItems.join(' · ')}]</span>` : ''}
+          ${memoText ? `<span>${memoText}</span>` : ''}
+        </p>
+      ` : ''}
+    </div>
+    <button type="button" onclick="openDayFromCalendarBriefing('${mingleCalSelectedDateKey}')" class="px-2.5 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300/80 text-[10px] font-bold shrink-0 transition">
+      📝 오늘 열기 ▸
+    </button>
+  `;
+}
+
+// 날씨·무드 셀렉트 박스 변경 시 즉시 Firebase 및 달력 캐시에 실시간 반영
+document.addEventListener('change', (e) => {
+  const target = e.target;
+  if (!target || (target.id !== 'todayWeatherSelect' && target.id !== 'todayMoodSelect')) return;
+  if (typeof currentDate !== 'string' || !currentDate) return;
+
+  const field = target.id === 'todayWeatherSelect' ? 'weather' : 'mood';
+  const val = target.value || '';
+
+  window.currentDayData = window.currentDayData || {};
+  window.currentDayData[field] = val;
+  window.mingleCalDaysCache[currentDate] = {
+    ...(window.mingleCalDaysCache[currentDate] || {}),
+    [field]: val
+  };
+
+  if (db) {
+    db.collection('days').doc(currentDate).set({ [field]: val }, { merge: true }).catch(console.error);
+  }
+  enhanceMingleCalendarUI();
+});
+
+// 기존 renderAccountBookCalendar 래핑하여 항상 3단 고정 슬롯 유지
+function hookMingleAccountBookCalendar() {
+  if (typeof window.renderAccountBookCalendar === 'function' && !window.renderAccountBookCalendar._mlWrapped) {
+    window.origRenderAccountBookCalendar = window.renderAccountBookCalendar;
+    const wrapped = function (...args) {
+      const res = window.origRenderAccountBookCalendar.apply(this, args);
+      enhanceMingleCalendarUI();
+      return res;
+    };
+    wrapped._mlWrapped = true;
+    window.renderAccountBookCalendar = wrapped;
+  }
+  enhanceMingleCalendarUI();
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  setTimeout(hookMingleAccountBookCalendar, 350);
+});
