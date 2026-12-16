@@ -14089,8 +14089,20 @@ function addBookQuoteField(pageVal = '', textVal = '') {
 // 🌲 밍글림 (Minglelim): 나만의 비밀 숲 타임라인 & 달력 (100% Firebase)
 // =========================================================================
 const DEFAULT_MINGLELIM_TOPICS = ['💭 혼잣말', '🐱 냥이', '📚 독서', '🧶 뜨개', '🛍️ 위시'];
+const MINGLELIM_AVATAR_PRESETS = ['🐱', '🐶', '🐰', '🐻', '🦊', '🐼', '🐨', '🐸', '🐥', '🧶', '📚', '☕', '🌿', '🍀', '😴', '🥳'];
+
 let minglelimPosts = [];
-let minglelimTopics = [...DEFAULT_MINGLELIM_TOPICS];
+let minglelimSettings = {
+  topics: [...DEFAULT_MINGLELIM_TOPICS],
+  avatar: '🐱',
+  nickname: '밍글',
+  bio: '나만 보는 비밀 생각의 숲',
+  logAvatarChangeToFeed: true,
+  defaultTopic: '',
+  calCountMode: 'posts', // 'posts' | 'with_threads'
+  avatarHistory: []
+};
+
 let minglelimSelectedTopic = '';
 let minglelimFeedTab = 'all'; // 'all' | 'liked'
 let minglelimFilterTopic = 'all';
@@ -14116,6 +14128,13 @@ function autoResizeMinglelimTextarea(el) {
   el.style.height = el.scrollHeight + 'px';
 }
 
+function getMinglelimNowStrings() {
+  const nowObj = new Date();
+  const dateStr = `${nowObj.getFullYear()}-${String(nowObj.getMonth() + 1).padStart(2, '0')}-${String(nowObj.getDate()).padStart(2, '0')}`;
+  const timeStr = `${String(nowObj.getHours()).padStart(2, '0')}:${String(nowObj.getMinutes()).padStart(2, '0')}`;
+  return { dateStr, timeStr, ts: Date.now() };
+}
+
 function subscribeMinglelimData() {
   if (!db || minglelimSubscribed) return;
   minglelimSubscribed = true;
@@ -14131,18 +14150,52 @@ function subscribeMinglelimData() {
 
   unsubMinglelimMeta = db.collection('minglelim_meta').doc('settings')
     .onSnapshot(doc => {
-      if (doc.exists && Array.isArray(doc.data().topics)) {
-        minglelimTopics = doc.data().topics;
-      } else {
-        minglelimTopics = [...DEFAULT_MINGLELIM_TOPICS];
+      if (doc.exists) {
+        const d = doc.data() || {};
+        minglelimSettings = {
+          topics: Array.isArray(d.topics) ? d.topics : [...DEFAULT_MINGLELIM_TOPICS],
+          avatar: d.avatar || '🐱',
+          nickname: d.nickname || '밍글',
+          bio: d.bio !== undefined ? d.bio : '나만 보는 비밀 생각의 숲',
+          logAvatarChangeToFeed: d.logAvatarChangeToFeed !== undefined ? !!d.logAvatarChangeToFeed : true,
+          defaultTopic: d.defaultTopic || '',
+          calCountMode: d.calCountMode || 'posts',
+          avatarHistory: Array.isArray(d.avatarHistory) ? d.avatarHistory : []
+        };
       }
-      renderMinglelimTopicSelectors();
-      renderMinglelimTopicManageList();
-    }, err => console.error('밍글림 주제 구독 오류:', err));
+      if (!minglelimSelectedTopic && minglelimSettings.defaultTopic && minglelimSettings.topics.includes(minglelimSettings.defaultTopic)) {
+        minglelimSelectedTopic = minglelimSettings.defaultTopic;
+      }
+      renderMinglelimProfileUI();
+      renderMinglelimAll();
+      renderMinglelimSettingsModalContent();
+    }, err => console.error('밍글림 설정 구독 오류:', err));
+}
+
+function saveMinglelimSettingsToFirebase(partial) {
+  minglelimSettings = { ...minglelimSettings, ...partial };
+  renderMinglelimProfileUI();
+  renderMinglelimAll();
+  renderMinglelimSettingsModalContent();
+  if (db) {
+    db.collection('minglelim_meta').doc('settings').set(minglelimSettings, { merge: true }).catch(console.error);
+  }
+}
+
+function renderMinglelimProfileUI() {
+  const nickEl = document.getElementById('minglelimHeaderNick');
+  const bioEl = document.getElementById('minglelimHeaderBio');
+  const composeAvBtn = document.getElementById('minglelimComposeAvatarBtn');
+  if (nickEl) nickEl.innerText = minglelimSettings.nickname || '밍글림';
+  if (bioEl) bioEl.innerText = minglelimSettings.bio || '나만 보는 비밀 생각의 숲';
+  if (composeAvBtn) composeAvBtn.innerText = minglelimSettings.avatar || '🐱';
 }
 
 function openMinglelimModal() {
   if (!minglelimSubscribed) subscribeMinglelimData();
+  if (minglelimSettings.defaultTopic && minglelimSettings.topics.includes(minglelimSettings.defaultTopic)) {
+    minglelimSelectedTopic = minglelimSettings.defaultTopic;
+  }
 
   let modal = document.getElementById('modalMinglelim');
   if (!modal) {
@@ -14156,15 +14209,15 @@ function openMinglelimModal() {
     <div class="bg-[#fdfcf9] rounded-2xl w-full max-w-md max-h-[92vh] flex flex-col shadow-2xl border border-emerald-200/80 overflow-hidden">
       <!-- 상단 헤더 -->
       <div class="px-4 py-3 bg-white border-b border-stone-100 flex items-center justify-between shrink-0">
-        <div class="flex items-center gap-2">
-          <span class="text-lg">🌲</span>
-          <div>
-            <h3 class="text-sm font-bold text-stone-800 leading-tight">밍글림 <span class="text-[10px] font-normal text-emerald-700 font-mono">@minglelim</span></h3>
-            <p class="text-[10px] text-stone-400">나만 보는 비밀 생각의 숲</p>
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="text-lg shrink-0">🌲</span>
+          <div class="min-w-0">
+            <h3 class="text-sm font-bold text-stone-800 leading-tight truncate"><span id="minglelimHeaderNick">${escapeMinglelimHtml(minglelimSettings.nickname || '밍글림')}</span> <span class="text-[10px] font-normal text-emerald-700 font-mono">@minglelim</span></h3>
+            <p id="minglelimHeaderBio" class="text-[10px] text-stone-400 truncate">${escapeMinglelimHtml(minglelimSettings.bio || '나만 보는 비밀 생각의 숲')}</p>
           </div>
         </div>
-        <div class="flex items-center gap-1.5">
-          <button type="button" onclick="openMinglelimTopicManager()" class="bg-stone-100 hover:bg-stone-200 text-stone-600 px-2 py-1 rounded-lg text-[10px] font-bold transition">⚙️ 주제 설정</button>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button type="button" onclick="openMinglelimSettings()" class="bg-stone-100 hover:bg-stone-200 text-stone-600 px-2.5 py-1 rounded-lg text-[10px] font-bold transition">⚙️ 설정</button>
           <button type="button" onclick="closeMinglelimModal()" class="bg-stone-100 hover:bg-rose-100 hover:text-rose-500 text-stone-500 px-2.5 py-1 rounded-lg text-xs font-bold transition">✕</button>
         </div>
       </div>
@@ -14174,8 +14227,10 @@ function openMinglelimModal() {
         <!-- 🌱 씨앗 심기 작성 카드 -->
         <div class="bg-white rounded-2xl p-3.5 border border-emerald-200/80 shadow-2xs space-y-2.5">
           <div class="flex items-start gap-2.5">
-            <div class="w-8 h-8 rounded-full bg-emerald-100 border border-emerald-200 flex items-center justify-center text-sm shrink-0">🐱</div>
-            <textarea id="minglelimPostInput" rows="2" oninput="autoResizeMinglelimTextarea(this)" placeholder="지금 스쳐 가는 생각의 씨앗을 심어보세요... 🌱" class="flex-1 text-xs text-stone-800 placeholder:text-stone-300 leading-relaxed resize-none focus:outline-none bg-transparent"></textarea>
+            <button type="button" id="minglelimComposeAvatarBtn" onclick="openMinglelimAvatarPicker()" title="클릭해서 프사 이모지 변경" class="w-9 h-9 rounded-full bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 flex items-center justify-center text-base shrink-0 relative transition shadow-2xs">
+              ${escapeMinglelimHtml(minglelimSettings.avatar || '🐱')}
+            </button>
+            <textarea id="minglelimPostInput" rows="2" oninput="autoResizeMinglelimTextarea(this)" placeholder="지금 스쳐 가는 생각의 씨앗을 심어보세요... 🌱" class="flex-1 text-xs text-stone-800 placeholder:text-stone-300 leading-relaxed resize-none focus:outline-none bg-transparent pt-1"></textarea>
           </div>
           <div class="flex items-center justify-between gap-2 pt-2 border-t border-stone-100">
             <div id="minglelimComposeTopics" class="flex items-center gap-1 flex-wrap flex-1 min-w-0"></div>
@@ -14217,28 +14272,92 @@ function openMinglelimModal() {
       </div>
     </div>
 
-    <!-- ⚙️ 주제 칩 관리 서브 모달 -->
-    <div id="modalMinglelimTopics" class="hidden fixed inset-0 z-[95] bg-black/40 flex items-center justify-center p-4">
+    <!-- 🐱 빠른 프사 이모지 변경 팝업 -->
+    <div id="modalMinglelimAvatarPicker" class="hidden fixed inset-0 z-[95] bg-black/40 flex items-center justify-center p-4">
       <div class="bg-white rounded-2xl p-4 max-w-xs w-full shadow-xl border border-stone-200 space-y-3">
         <div class="flex items-center justify-between border-b border-stone-100 pb-2">
-          <h4 class="text-xs font-bold text-stone-800">🏷️ 밍글림 주제 칩 관리</h4>
-          <button type="button" onclick="closeMinglelimTopicManager()" class="text-stone-400 hover:text-stone-600 text-sm font-bold">✕</button>
+          <h4 class="text-xs font-bold text-stone-800">🐱 프사 이모지 변경</h4>
+          <button type="button" onclick="closeMinglelimAvatarPicker()" class="text-stone-400 hover:text-stone-600 text-sm font-bold">✕</button>
         </div>
-        <div class="flex gap-1.5">
-          <input type="text" id="newMinglelimTopicInput" placeholder="예: ☕ 카페, 🎬 덕질" class="flex-1 bg-stone-50 border border-stone-200 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none">
-          <button type="button" onclick="addMinglelimTopic()" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold shrink-0">추가</button>
+        <p class="text-[10px] text-stone-500 leading-relaxed">프사를 바꾸면 이전에 심은 씨앗은 당시 프사로 남고, 새 글부터 바뀐 프사로 기록돼요!</p>
+        <div class="grid grid-cols-8 gap-1.5">
+          ${MINGLELIM_AVATAR_PRESETS.map(em => `
+            <button type="button" onclick="applyMinglelimAvatarChange('${em}')" class="h-8 rounded-lg bg-stone-50 hover:bg-emerald-100 border border-stone-200/80 flex items-center justify-center text-base transition">${em}</button>
+          `).join('')}
         </div>
-        <div id="minglelimTopicManageList" class="space-y-1.5 max-h-56 overflow-y-auto"></div>
+        <div class="flex gap-1.5 pt-1">
+          <input type="text" id="customMinglelimAvatarInput" maxlength="4" placeholder="직접 입력 (예: 🦦)" class="flex-1 bg-stone-50 border border-stone-200 rounded-lg px-2.5 py-1.5 text-xs text-center focus:outline-none">
+          <button type="button" onclick="applyMinglelimAvatarChange(document.getElementById('customMinglelimAvatarInput').value)" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold shrink-0">변경</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ⚙️ 밍글림 통합 설정 모달 -->
+    <div id="modalMinglelimSettings" class="hidden fixed inset-0 z-[95] bg-black/40 flex items-center justify-center p-4">
+      <div class="bg-white rounded-2xl p-4 max-w-sm w-full max-h-[86vh] flex flex-col shadow-xl border border-stone-200 overflow-hidden">
+        <div class="flex items-center justify-between border-b border-stone-100 pb-2.5 shrink-0">
+          <h4 class="text-xs font-bold text-stone-800">⚙️ 밍글림 설정</h4>
+          <button type="button" onclick="closeMinglelimSettings()" class="text-stone-400 hover:text-stone-600 text-sm font-bold">✕</button>
+        </div>
+        <div id="minglelimSettingsBody" class="flex-1 overflow-y-auto no-scrollbar py-3 space-y-4 text-xs"></div>
       </div>
     </div>
   `;
 
   modal.classList.remove('hidden');
+  renderMinglelimProfileUI();
   renderMinglelimAll();
 }
 
 function closeMinglelimModal() {
   document.getElementById('modalMinglelim')?.classList.add('hidden');
+}
+
+// 🐱 프사 이모지 변경 & 히스토리/피드 로그 처리
+function openMinglelimAvatarPicker() {
+  const inp = document.getElementById('customMinglelimAvatarInput');
+  if (inp) inp.value = '';
+  document.getElementById('modalMinglelimAvatarPicker')?.classList.remove('hidden');
+}
+
+function closeMinglelimAvatarPicker() {
+  document.getElementById('modalMinglelimAvatarPicker')?.classList.add('hidden');
+}
+
+function applyMinglelimAvatarChange(rawEmoji) {
+  const nextAvatar = String(rawEmoji || '').trim();
+  if (!nextAvatar) return;
+
+  const prevAvatar = minglelimSettings.avatar || '🐱';
+  closeMinglelimAvatarPicker();
+  if (nextAvatar === prevAvatar) return;
+
+  const { dateStr, timeStr, ts } = getMinglelimNowStrings();
+  const history = Array.isArray(minglelimSettings.avatarHistory) ? [...minglelimSettings.avatarHistory] : [];
+  history.unshift({ from: prevAvatar, to: nextAvatar, date: dateStr, time: timeStr, createdAt: ts });
+  if (history.length > 50) history.length = 50;
+
+  saveMinglelimSettingsToFirebase({
+    avatar: nextAvatar,
+    avatarHistory: history
+  });
+
+  if (minglelimSettings.logAvatarChangeToFeed && db) {
+    const logId = 'ml_av_' + ts;
+    db.collection('minglelim_posts').doc(logId).set({
+      id: logId,
+      type: 'avatar_log',
+      fromAvatar: prevAvatar,
+      toAvatar: nextAvatar,
+      text: `프사를 ${prevAvatar} → ${nextAvatar} 으로 변경했어요`,
+      topic: '',
+      liked: false,
+      date: dateStr,
+      time: timeStr,
+      createdAt: ts,
+      threads: []
+    }).catch(console.error);
+  }
 }
 
 function renderMinglelimAll() {
@@ -14248,9 +14367,10 @@ function renderMinglelimAll() {
 }
 
 function renderMinglelimTopicSelectors() {
+  const topics = minglelimSettings.topics || DEFAULT_MINGLELIM_TOPICS;
   const composeEl = document.getElementById('minglelimComposeTopics');
   if (composeEl) {
-    composeEl.innerHTML = minglelimTopics.map(t => {
+    composeEl.innerHTML = topics.map(t => {
       const active = minglelimSelectedTopic === t;
       return `<button type="button" onclick="toggleMinglelimComposeTopic('${t.replace(/'/g, "\\'")}')" class="px-2 py-0.5 rounded-full text-[10px] font-bold border transition ${active ? 'bg-emerald-100 text-emerald-900 border-emerald-300' : 'bg-stone-50 text-stone-500 border-stone-200 hover:bg-stone-100'}">${escapeMinglelimHtml(t)}</button>`;
     }).join('');
@@ -14258,7 +14378,7 @@ function renderMinglelimTopicSelectors() {
 
   const filterEl = document.getElementById('minglelimFilterTopicsBar');
   if (filterEl) {
-    const allList = ['all', ...minglelimTopics];
+    const allList = ['all', ...topics];
     filterEl.innerHTML = allList.map(t => {
       const active = minglelimFilterTopic === t;
       const label = t === 'all' ? '전체 주제' : t;
@@ -14312,10 +14432,16 @@ function renderMinglelimCalendar() {
 
   titleEl.innerText = `${minglelimCalYear}년 ${minglelimCalMonth + 1}월`;
 
-  // 날짜별 작성 건수 집계 (씨앗 + 곁가지 합산 또는 씨앗 기준)
   const countMap = {};
   minglelimPosts.forEach(p => {
+    if (p.type === 'avatar_log') return;
     if (p.date) countMap[p.date] = (countMap[p.date] || 0) + 1;
+    if (minglelimSettings.calCountMode === 'with_threads' && Array.isArray(p.threads)) {
+      p.threads.forEach(th => {
+        const thDate = th.date || p.date;
+        if (thDate) countMap[thDate] = (countMap[thDate] || 0) + 1;
+      });
+    }
   });
 
   const firstDay = new Date(minglelimCalYear, minglelimCalMonth, 1).getDay();
@@ -14360,25 +14486,27 @@ function publishMinglelimSeed() {
     return;
   }
 
-  const nowObj = new Date();
-  const dateStr = `${nowObj.getFullYear()}-${String(nowObj.getMonth() + 1).padStart(2, '0')}-${String(nowObj.getDate()).padStart(2, '0')}`;
-  const timeStr = `${String(nowObj.getHours()).padStart(2, '0')}:${String(nowObj.getMinutes()).padStart(2, '0')}`;
-  const id = 'ml_' + Date.now();
+  const { dateStr, timeStr, ts } = getMinglelimNowStrings();
+  const id = 'ml_' + ts;
 
   const newPost = {
     id,
+    type: 'post',
+    avatar: minglelimSettings.avatar || '🐱',
     text,
     topic: minglelimSelectedTopic || '',
     liked: false,
     date: dateStr,
     time: timeStr,
-    createdAt: Date.now(),
+    createdAt: ts,
     threads: []
   };
 
   input.value = '';
   input.style.height = 'auto';
-  minglelimSelectedTopic = '';
+  minglelimSelectedTopic = (minglelimSettings.defaultTopic && (minglelimSettings.topics || []).includes(minglelimSettings.defaultTopic))
+    ? minglelimSettings.defaultTopic
+    : '';
   renderMinglelimTopicSelectors();
 
   if (db) {
@@ -14392,8 +14520,8 @@ function toggleMinglelimLike(postId) {
   db.collection('minglelim_posts').doc(postId).update({ liked: !post.liked }).catch(console.error);
 }
 
-function deleteMinglelimPost(postId) {
-  if (!confirm('이 씨앗과 달린 곁가지들을 모두 삭제할까요?')) return;
+function deleteMinglelimPost(postId, silent = false) {
+  if (!silent && !confirm('이 씨앗과 달린 곁가지들을 모두 삭제할까요?')) return;
   if (db) {
     db.collection('minglelim_posts').doc(postId).delete().catch(console.error);
   }
@@ -14424,17 +14552,15 @@ function addMinglelimThread(postId) {
   const text = ta ? ta.value.trim() : '';
   if (!post || !text || !db) return;
 
-  const nowObj = new Date();
-  const dateStr = `${nowObj.getFullYear()}-${String(nowObj.getMonth() + 1).padStart(2, '0')}-${String(nowObj.getDate()).padStart(2, '0')}`;
-  const timeStr = `${String(nowObj.getHours()).padStart(2, '0')}:${String(nowObj.getMinutes()).padStart(2, '0')}`;
-
+  const { dateStr, timeStr, ts } = getMinglelimNowStrings();
   const threads = Array.isArray(post.threads) ? [...post.threads] : [];
   threads.push({
-    id: 'th_' + Date.now(),
+    id: 'th_' + ts,
+    avatar: minglelimSettings.avatar || '🐱',
     text,
     date: dateStr,
     time: timeStr,
-    createdAt: Date.now()
+    createdAt: ts
   });
 
   db.collection('minglelim_posts').doc(postId).update({ threads }).catch(console.error);
@@ -14470,14 +14596,13 @@ function renderMinglelimFeed() {
   const badgeEl = document.getElementById('minglelimDateFilterBadge');
   if (!listEl) return;
 
-  // 탭 카운트 갱신
-  const likedCount = minglelimPosts.filter(p => p.liked).length;
+  const realSeedPosts = minglelimPosts.filter(p => p.type !== 'avatar_log');
+  const likedCount = realSeedPosts.filter(p => p.liked).length;
   const btnAll = document.getElementById('minglelimTabAll');
   const btnLiked = document.getElementById('minglelimTabLiked');
-  if (btnAll) btnAll.innerText = `📰 전체 피드 (${minglelimPosts.length})`;
+  if (btnAll) btnAll.innerText = `📰 전체 피드 (${realSeedPosts.length})`;
   if (btnLiked) btnLiked.innerText = `❤️ 하트함 (${likedCount})`;
 
-  // 날짜 필터 배지
   if (badgeEl) {
     if (minglelimSelectedDate) {
       badgeEl.className = 'flex items-center justify-between bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-1.5 text-[11px]';
@@ -14493,9 +14618,15 @@ function renderMinglelimFeed() {
 
   const q = minglelimSearchQuery.trim().toLowerCase();
   const filtered = minglelimPosts.filter(p => {
-    if (minglelimFeedTab === 'liked' && !p.liked) return false;
-    if (minglelimFilterTopic !== 'all' && p.topic !== minglelimFilterTopic) return false;
-    if (minglelimSelectedDate && p.date !== minglelimSelectedDate) return false;
+    const isLog = p.type === 'avatar_log';
+    if (minglelimFeedTab === 'liked' && (isLog || !p.liked)) return false;
+    if (minglelimFilterTopic !== 'all' && (isLog || p.topic !== minglelimFilterTopic)) return false;
+    if (minglelimSelectedDate) {
+      const matchPostDate = p.date === minglelimSelectedDate;
+      const matchThreadDate = !isLog && minglelimSettings.calCountMode === 'with_threads' &&
+        Array.isArray(p.threads) && p.threads.some(th => th.date === minglelimSelectedDate);
+      if (!matchPostDate && !matchThreadDate) return false;
+    }
     if (q) {
       const inMain = (p.text || '').toLowerCase().includes(q) || (p.topic || '').toLowerCase().includes(q);
       const inThreads = (p.threads || []).some(th => (th.text || '').toLowerCase().includes(q));
@@ -14514,22 +14645,42 @@ function renderMinglelimFeed() {
     return;
   }
 
+  const displayNick = escapeMinglelimHtml(minglelimSettings.nickname || '밍글');
+
   listEl.innerHTML = filtered.map(p => {
+    // ✨ 프사 변경 미니 알림 카드
+    if (p.type === 'avatar_log') {
+      return `
+        <div class="bg-amber-50/70 border border-amber-200/70 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-[11px]">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="shrink-0">✨</span>
+            <span class="font-mono text-[10px] text-amber-800/70 shrink-0">${(p.date || '').slice(5).replace('-', '.')} ${p.time || ''}</span>
+            <span class="text-amber-950 font-medium truncate">${escapeMinglelimHtml(p.text)}</span>
+          </div>
+          <button type="button" onclick="deleteMinglelimPost('${p.id}', true)" title="알림 카드 지우기" class="text-amber-400 hover:text-rose-500 text-xs shrink-0 px-1">✕</button>
+        </div>
+      `;
+    }
+
+    const postAvatar = escapeMinglelimHtml(p.avatar || minglelimSettings.avatar || '🐱');
     const threads = Array.isArray(p.threads) ? p.threads : [];
     const threadsHtml = threads.length > 0 ? `
       <div class="mt-2.5 pl-3 border-l-2 border-emerald-200 space-y-2">
-        ${threads.map((th, idx) => `
-          <div class="bg-emerald-50/40 rounded-xl p-2 border border-emerald-100/80 space-y-1">
-            <div class="flex items-center justify-between text-[9px] text-stone-400 font-mono">
-              <span>🌿 ${th.date} ${th.time}</span>
-              <div class="flex items-center gap-1">
-                <button type="button" onclick="editMinglelimThread('${p.id}', ${idx})" class="hover:text-stone-700">✏️</button>
-                <button type="button" onclick="deleteMinglelimThread('${p.id}', ${idx})" class="hover:text-rose-500">✕</button>
+        ${threads.map((th, idx) => {
+          const thAvatar = escapeMinglelimHtml(th.avatar || p.avatar || '🌿');
+          return `
+            <div class="bg-emerald-50/40 rounded-xl p-2 border border-emerald-100/80 space-y-1">
+              <div class="flex items-center justify-between text-[9px] text-stone-400 font-mono">
+                <span>${thAvatar} ${th.date} ${th.time}</span>
+                <div class="flex items-center gap-1">
+                  <button type="button" onclick="editMinglelimThread('${p.id}', ${idx})" class="hover:text-stone-700">✏️</button>
+                  <button type="button" onclick="deleteMinglelimThread('${p.id}', ${idx})" class="hover:text-rose-500">✕</button>
+                </div>
               </div>
+              <p class="text-[11px] text-stone-700 leading-relaxed whitespace-pre-wrap break-words">${escapeMinglelimHtml(th.text)}</p>
             </div>
-            <p class="text-[11px] text-stone-700 leading-relaxed whitespace-pre-wrap break-words">${escapeMinglelimHtml(th.text)}</p>
-          </div>
-        `).join('')}
+          `;
+        }).join('')}
       </div>
     ` : '';
 
@@ -14537,7 +14688,7 @@ function renderMinglelimFeed() {
       <div class="bg-white rounded-2xl p-3.5 border border-stone-200/80 shadow-2xs space-y-2">
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-1.5 min-w-0">
-            <span class="text-xs font-bold text-stone-800">🐱 밍글</span>
+            <span class="text-xs font-bold text-stone-800">${postAvatar} ${displayNick}</span>
             <span class="text-[10px] text-stone-400 font-mono">${(p.date || '').replace(/-/g, '.')} ${p.time || ''}</span>
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
@@ -14575,80 +14726,243 @@ function renderMinglelimFeed() {
   }).join('');
 }
 
-// ⚙️ 주제 칩 설정 관리
-function openMinglelimTopicManager() {
-  document.getElementById('modalMinglelimTopics')?.classList.remove('hidden');
-  renderMinglelimTopicManageList();
+// ⚙️ 밍글림 통합 설정 모달
+function openMinglelimSettings() {
+  document.getElementById('modalMinglelimSettings')?.classList.remove('hidden');
+  renderMinglelimSettingsModalContent();
 }
 
-function closeMinglelimTopicManager() {
-  document.getElementById('modalMinglelimTopics')?.classList.add('hidden');
+function closeMinglelimSettings() {
+  document.getElementById('modalMinglelimSettings')?.classList.add('hidden');
 }
 
-function saveMinglelimTopicsToFirebase(nextTopics) {
-  minglelimTopics = nextTopics;
-  renderMinglelimTopicSelectors();
-  renderMinglelimTopicManageList();
-  if (db) {
-    db.collection('minglelim_meta').doc('settings').set({ topics: nextTopics }, { merge: true }).catch(console.error);
-  }
-}
+function renderMinglelimSettingsModalContent() {
+  const body = document.getElementById('minglelimSettingsBody');
+  if (!body) return;
 
-function renderMinglelimTopicManageList() {
-  const listEl = document.getElementById('minglelimTopicManageList');
-  if (!listEl) return;
-  listEl.innerHTML = minglelimTopics.map((t, idx) => `
-    <div class="flex items-center justify-between p-2 rounded-xl bg-stone-50 border border-stone-200/80 text-xs">
-      <span class="font-bold text-stone-700 truncate flex-1">${escapeMinglelimHtml(t)}</span>
-      <div class="flex items-center gap-1 shrink-0">
-        <button type="button" onclick="moveMinglelimTopic(${idx}, -1)" class="text-stone-400 hover:text-stone-700 px-1 text-[10px]">▲</button>
-        <button type="button" onclick="moveMinglelimTopic(${idx}, 1)" class="text-stone-400 hover:text-stone-700 px-1 text-[10px]">▼</button>
-        <button type="button" onclick="editMinglelimTopic(${idx})" class="text-stone-400 hover:text-amber-600 px-1 text-[11px]">✏️</button>
-        <button type="button" onclick="deleteMinglelimTopic(${idx})" class="text-stone-300 hover:text-rose-500 px-1 text-xs font-bold">✕</button>
+  const topics = minglelimSettings.topics || DEFAULT_MINGLELIM_TOPICS;
+  const history = Array.isArray(minglelimSettings.avatarHistory) ? minglelimSettings.avatarHistory : [];
+
+  body.innerHTML = `
+    <!-- 1. 프로필 & 프사 변경 로그 설정 -->
+    <div class="bg-stone-50 p-3 rounded-xl border border-stone-200/80 space-y-2.5">
+      <div class="font-bold text-stone-700 text-[11px]">🐱 프로필 & 프사 설정</div>
+      <div class="flex items-center gap-2">
+        <button type="button" onclick="openMinglelimAvatarPicker()" class="w-10 h-10 rounded-full bg-white border border-emerald-300 flex items-center justify-center text-lg shadow-2xs shrink-0">${escapeMinglelimHtml(minglelimSettings.avatar || '🐱')}</button>
+        <div class="flex-1 space-y-1">
+          <input type="text" id="mlSettingNick" value="${escapeMinglelimHtml(minglelimSettings.nickname || '밍글')}" placeholder="닉네임" class="w-full bg-white border border-stone-200 rounded-lg px-2 py-1 text-[11px] font-bold">
+          <input type="text" id="mlSettingBio" value="${escapeMinglelimHtml(minglelimSettings.bio || '')}" placeholder="한 줄 소개" class="w-full bg-white border border-stone-200 rounded-lg px-2 py-1 text-[10px]">
+        </div>
+        <button type="button" onclick="saveMinglelimProfileText()" class="bg-stone-800 text-white px-2.5 py-2 rounded-lg text-[10px] font-bold shrink-0">저장</button>
+      </div>
+
+      <label class="flex items-center justify-between pt-1.5 border-t border-stone-200/60 cursor-pointer">
+        <div>
+          <span class="font-bold text-stone-700 text-[11px] block">✨ 프사 변경 알림 카드 피드 노출</span>
+          <span class="text-[9px] text-stone-400">프사를 바꿀 때 타임라인에도 변경 로그 카드 등록</span>
+        </div>
+        <input type="checkbox" ${minglelimSettings.logAvatarChangeToFeed ? 'checked' : ''} onchange="saveMinglelimSettingsToFirebase({ logAvatarChangeToFeed: this.checked })" class="rounded text-emerald-600 w-4 h-4">
+      </label>
+
+      ${history.length > 0 ? `
+        <div class="pt-1.5 border-t border-stone-200/60 space-y-1">
+          <div class="text-[10px] font-bold text-stone-500">📜 최근 프사 변경 히스토리 (${history.length}건)</div>
+          <div class="max-h-20 overflow-y-auto space-y-1 pr-1">
+            ${history.slice(0, 15).map(h => `
+              <div class="flex items-center justify-between text-[10px] bg-white px-2 py-1 rounded border border-stone-100">
+                <span>${escapeMinglelimHtml(h.from)} → ${escapeMinglelimHtml(h.to)}</span>
+                <span class="font-mono text-stone-400">${h.date} ${h.time}</span>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      ` : ''}
+    </div>
+
+    <!-- 2. 작성 & 달력 집계 설정 -->
+    <div class="bg-stone-50 p-3 rounded-xl border border-stone-200/80 space-y-2.5">
+      <div class="font-bold text-stone-700 text-[11px]">📅 작성 & 달력 옵션</div>
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-[11px] text-stone-600">기본 선택 주제</span>
+        <select onchange="saveMinglelimSettingsToFirebase({ defaultTopic: this.value })" class="bg-white border border-stone-200 rounded-lg px-2 py-1 text-[11px] text-stone-700">
+          <option value="" ${!minglelimSettings.defaultTopic ? 'selected' : ''}>선택 안 함</option>
+          ${topics.map(t => `<option value="${escapeMinglelimHtml(t)}" ${minglelimSettings.defaultTopic === t ? 'selected' : ''}>${escapeMinglelimHtml(t)}</option>`).join('')}
+        </select>
+      </div>
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-[11px] text-stone-600">달력 🌱 개수 기준</span>
+        <select onchange="saveMinglelimSettingsToFirebase({ calCountMode: this.value })" class="bg-white border border-stone-200 rounded-lg px-2 py-1 text-[11px] text-stone-700">
+          <option value="posts" ${minglelimSettings.calCountMode === 'posts' ? 'selected' : ''}>원글 씨앗만</option>
+          <option value="with_threads" ${minglelimSettings.calCountMode === 'with_threads' ? 'selected' : ''}>곁가지(타래) 포함</option>
+        </select>
       </div>
     </div>
-  `).join('');
+
+    <!-- 3. 주제 칩 관리 -->
+    <div class="bg-stone-50 p-3 rounded-xl border border-stone-200/80 space-y-2">
+      <div class="font-bold text-stone-700 text-[11px]">🏷️ 주제 칩 관리</div>
+      <div class="flex gap-1.5">
+        <input type="text" id="newMinglelimTopicInput" placeholder="예: ☕ 카페, 🎬 덕질" class="flex-1 bg-white border border-stone-200 rounded-lg px-2.5 py-1.5 text-[11px] focus:outline-none">
+        <button type="button" onclick="addMinglelimTopic()" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg text-[11px] font-bold shrink-0">추가</button>
+      </div>
+      <div class="space-y-1 max-h-40 overflow-y-auto">
+        ${topics.map((t, idx) => `
+          <div class="flex items-center justify-between p-1.5 rounded-lg bg-white border border-stone-200/80 text-[11px]">
+            <span class="font-bold text-stone-700 truncate flex-1">${escapeMinglelimHtml(t)}</span>
+            <div class="flex items-center gap-1 shrink-0">
+              <button type="button" onclick="moveMinglelimTopic(${idx}, -1)" class="text-stone-400 hover:text-stone-700 px-1 text-[10px]">▲</button>
+              <button type="button" onclick="moveMinglelimTopic(${idx}, 1)" class="text-stone-400 hover:text-stone-700 px-1 text-[10px]">▼</button>
+              <button type="button" onclick="editMinglelimTopic(${idx})" class="text-stone-400 hover:text-amber-600 px-1 text-[11px]">✏️</button>
+              <button type="button" onclick="deleteMinglelimTopic(${idx})" class="text-stone-300 hover:text-rose-500 px-1 text-xs font-bold">✕</button>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+
+    <!-- 4. 백업 복사 -->
+    <button type="button" onclick="copyMinglelimArchive()" class="w-full py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 rounded-xl text-[11px] font-bold transition">
+      📋 밍글림 전체 기록 텍스트 복사하기
+    </button>
+  `;
+}
+
+function saveMinglelimProfileText() {
+  const nick = document.getElementById('mlSettingNick')?.value.trim() || '밍글';
+  const bio = document.getElementById('mlSettingBio')?.value.trim() || '';
+  saveMinglelimSettingsToFirebase({ nickname: nick, bio });
+  alert('프로필이 저장되었어요! 🌱');
 }
 
 function addMinglelimTopic() {
   const inp = document.getElementById('newMinglelimTopicInput');
   const val = inp ? inp.value.trim() : '';
   if (!val) return;
-  if (minglelimTopics.includes(val)) {
+  const topics = minglelimSettings.topics || DEFAULT_MINGLELIM_TOPICS;
+  if (topics.includes(val)) {
     alert('이미 등록된 주제 칩이에요!');
     return;
   }
   inp.value = '';
-  saveMinglelimTopicsToFirebase([...minglelimTopics, val]);
+  saveMinglelimSettingsToFirebase({ topics: [...topics, val] });
 }
 
 function editMinglelimTopic(idx) {
-  const oldVal = minglelimTopics[idx];
+  const topics = [...(minglelimSettings.topics || DEFAULT_MINGLELIM_TOPICS)];
+  const oldVal = topics[idx];
   const nextVal = prompt('주제 칩 이름을 수정해주세요:', oldVal);
   if (!nextVal || !nextVal.trim() || nextVal.trim() === oldVal) return;
-  const copy = [...minglelimTopics];
-  copy[idx] = nextVal.trim();
-  saveMinglelimTopicsToFirebase(copy);
+  topics[idx] = nextVal.trim();
+  const patch = { topics };
+  if (minglelimSettings.defaultTopic === oldVal) patch.defaultTopic = nextVal.trim();
+  saveMinglelimSettingsToFirebase(patch);
 }
 
 function moveMinglelimTopic(idx, delta) {
+  const topics = [...(minglelimSettings.topics || DEFAULT_MINGLELIM_TOPICS)];
   const target = idx + delta;
-  if (target < 0 || target >= minglelimTopics.length) return;
-  const copy = [...minglelimTopics];
-  const tmp = copy[idx];
-  copy[idx] = copy[target];
-  copy[target] = tmp;
-  saveMinglelimTopicsToFirebase(copy);
+  if (target < 0 || target >= topics.length) return;
+  const tmp = topics[idx];
+  topics[idx] = topics[target];
+  topics[target] = tmp;
+  saveMinglelimSettingsToFirebase({ topics });
 }
 
 function deleteMinglelimTopic(idx) {
   if (!confirm('이 주제 칩을 삭제할까요?')) return;
-  const copy = [...minglelimTopics];
-  copy.splice(idx, 1);
-  saveMinglelimTopicsToFirebase(copy);
+  const topics = [...(minglelimSettings.topics || DEFAULT_MINGLELIM_TOPICS)];
+  const removed = topics.splice(idx, 1)[0];
+  const patch = { topics };
+  if (minglelimSettings.defaultTopic === removed) patch.defaultTopic = '';
+  saveMinglelimSettingsToFirebase(patch);
+}
+
+function copyMinglelimArchive() {
+  const seeds = minglelimPosts.filter(p => p.type !== 'avatar_log');
+  if (seeds.length === 0) {
+    alert('복사할 씨앗 기록이 아직 없어요!');
+    return;
+  }
+  const lines = seeds.map(p => {
+    const head = `[${p.date} ${p.time}] ${p.avatar || '🐱'} ${p.topic ? `(${p.topic}) ` : ''}${p.text}`;
+    const ths = (p.threads || []).map(th => `  └ [${th.date} ${th.time}] ${th.text}`).join('\n');
+    return ths ? `${head}\n${ths}` : head;
+  }).join('\n\n');
+
+  navigator.clipboard.writeText(lines).then(() => {
+    alert(`총 ${seeds.length}개의 씨앗 기록이 클립보드에 복사되었어요! 📋🌲`);
+  }).catch(() => alert('복사 중 오류가 발생했어요.'));
+}
+
+// =========================================================================
+// 🐾 우측 하단 접이식 플로팅 숏컷 (전체 탭 공통)
+// =========================================================================
+let mingleShortcutExpanded = false;
+
+function toggleMingleFloatingShortcut(forceState) {
+  mingleShortcutExpanded = (typeof forceState === 'boolean') ? forceState : !mingleShortcutExpanded;
+  const menu = document.getElementById('mingleShortcutMenu');
+  const backdrop = document.getElementById('mingleShortcutBackdrop');
+  const mainBtn = document.getElementById('mingleShortcutMainBtn');
+
+  if (menu) menu.classList.toggle('hidden', !mingleShortcutExpanded);
+  if (backdrop) backdrop.classList.toggle('hidden', !mingleShortcutExpanded);
+  if (mainBtn) {
+    mainBtn.innerHTML = mingleShortcutExpanded ? '<span class="text-xs font-bold">✕</span>' : '<span>🐾</span>';
+  }
+}
+
+function runMingleShortcut(action) {
+  toggleMingleFloatingShortcut(false);
+  if (action === 'top') {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  } else if (action === 'bottom') {
+    window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
+  } else if (action === 'today') {
+    if (typeof switchTab === 'function') switchTab('day');
+    if (typeof jumpToRealToday === 'function') jumpToRealToday();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  } else if (action === 'minglelim') {
+    if (typeof openMinglelimModal === 'function') openMinglelimModal();
+  }
+}
+
+function initMingleFloatingShortcut() {
+  if (document.getElementById('mingleFloatingShortcutWrap')) return;
+
+  const backdrop = document.createElement('div');
+  backdrop.id = 'mingleShortcutBackdrop';
+  backdrop.className = 'hidden fixed inset-0 z-[44] bg-black/15';
+  backdrop.onclick = () => toggleMingleFloatingShortcut(false);
+  document.body.appendChild(backdrop);
+
+  const wrap = document.createElement('div');
+  wrap.id = 'mingleFloatingShortcutWrap';
+  wrap.className = 'fixed bottom-20 right-4 z-[45] flex flex-col items-end gap-2';
+  wrap.innerHTML = `
+    <div id="mingleShortcutMenu" class="hidden flex flex-col items-end gap-1.5 mb-0.5">
+      <button type="button" onclick="runMingleShortcut('minglelim')" class="px-3 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold shadow-md flex items-center gap-1.5 transition">
+        <span>🌲</span><span>밍글림</span>
+      </button>
+      <button type="button" onclick="runMingleShortcut('today')" class="px-3 py-1.5 rounded-full bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 text-[11px] font-bold shadow-md flex items-center gap-1.5 transition">
+        <span>📅</span><span>오늘로</span>
+      </button>
+      <button type="button" onclick="runMingleShortcut('top')" class="px-3 py-1.5 rounded-full bg-white hover:bg-stone-50 text-stone-700 border border-stone-200 text-[11px] font-bold shadow-md flex items-center gap-1.5 transition">
+        <span>⬆️</span><span>맨 위로</span>
+      </button>
+      <button type="button" onclick="runMingleShortcut('bottom')" class="px-3 py-1.5 rounded-full bg-white hover:bg-stone-50 text-stone-700 border border-stone-200 text-[11px] font-bold shadow-md flex items-center gap-1.5 transition">
+        <span>⬇️</span><span>맨 아래로</span>
+      </button>
+    </div>
+    <button type="button" id="mingleShortcutMainBtn" onclick="toggleMingleFloatingShortcut()" title="빠른 이동 메뉴" class="w-11 h-11 rounded-full bg-stone-800/90 hover:bg-stone-900 text-white shadow-lg border border-stone-700/40 flex items-center justify-center text-lg transition active:scale-95">
+      <span>🐾</span>
+    </button>
+  `;
+  document.body.appendChild(wrap);
 }
 
 window.addEventListener('DOMContentLoaded', () => {
+  initMingleFloatingShortcut();
   setTimeout(() => {
     if (typeof subscribeMinglelimData === 'function') subscribeMinglelimData();
   }, 400);
