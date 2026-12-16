@@ -34,22 +34,16 @@
     }
   </script>
   <style>
-    @import url('https://fonts.googleapis.com/css2?family=Pretendard:wght@300;400;500;600;700;800;900&display=swap');
-    body { font-family: 'Pretendard', 'Noto Color Emoji', sans-serif; -webkit-tap-highlight-color: transparent; }
-    .hide-scrollbar::-webkit-scrollbar { display: none; }
-    .hide-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
-    .grid-cell { aspect-ratio: 1; transition: all 0.15s ease; }
-  </style>
-    <!-- 🌐 PC·모바일 웹 이모지 통일 (Google Noto Color Emoji) -->
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Noto+Color+Emoji&display=swap" rel="stylesheet">
-<style>
+  @font-face {
+    font-family: 'MingleNormalText';
+    src: local('Pretendard'), local('Roboto'), local('Noto Sans KR'), local('Apple SD Gothic Neo'), local('Malgun Gothic');
+    unicode-range: U+0020-007E, U+AC00-D7A3, U+1100-11FF, U+3130-318F;
+  }
   body, button, input, select, textarea, span, div, p, h1, h2, h3, h4 {
-    font-family: 'Noto Color Emoji', 'Pretendard', 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif !important;
+    font-family: 'MingleNormalText', 'Pretendard', 'Noto Sans KR', 'Noto Color Emoji', sans-serif !important;
   }
   .font-mono {
-    font-family: 'Noto Color Emoji', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+    font-family: 'MingleNormalText', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Noto Color Emoji', monospace !important;
   }
 </style>
 </head>
@@ -2280,6 +2274,6 @@
 
     
 <!-- 📁 거대한 통합 두뇌 파일 1개만 연결 -->
-<script src="js/main.js?v=20261216_v26"></script>
+<script src="js/main.js?v=20261216_v27"></script>
 </body>
 </html>
