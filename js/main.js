@@ -15612,6 +15612,24 @@ let mingleClosetPreloaded = false;
 let currentSubscribedCalYm = '';
 let unsubMingleCalDays = null;
 
+function getActiveTodayDateKey() {
+  if (typeof currentDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(currentDate)) {
+    return currentDate;
+  }
+  if (typeof window.currentDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(window.currentDate)) {
+    return window.currentDate;
+  }
+  // 화면 상단 날짜 텍스트(예: 2026. 12 / 12월 16일)에서 추출
+  const bodyTxt = document.body.innerText || '';
+  const ym = bodyTxt.match(/(20\d{2})\s*\.\s*(\d{1,2})/);
+  const md = bodyTxt.match(/(\d{1,2})\s*월\s*(\d{1,2})\s*일\s*[월화수목금토일]요일/);
+  if (ym && md) {
+    return `${ym[1]}-${String(md[2]).padStart(2, '0')}-${String(md[2]).padStart(2, '0')}`;
+  }
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
 function extractCalEmoji(rawVal, kind = 'weather') {
   const s = String(rawVal || '').trim();
   if (!s) return '';
@@ -15655,7 +15673,7 @@ function registerClosetItemToLookup(item) {
 }
 
 function scanObjectForClosetItems(obj, depth = 0) {
-  if (!obj || depth > 3) return;
+  if (!obj || depth > 4) return;
   if (Array.isArray(obj)) {
     obj.forEach(el => {
       registerClosetItemToLookup(el);
@@ -15673,24 +15691,40 @@ function scanObjectForClosetItems(obj, depth = 0) {
 
 function syncClosetLookupFromWindowAndDom() {
   Object.keys(window).forEach(k => {
-    if (!/ootd|closet|cloth|wardrobe|item/i.test(k)) return;
+    if (!/ootd|closet|cloth|wardrobe|item|setting|data/i.test(k)) return;
     try {
       const val = window[k];
       if (val && typeof val === 'object') scanObjectForClosetItems(val, 0);
     } catch (e) {}
   });
 
-  // 오늘 페이지 OOTD DOM 요소에 렌더링된 옷 ID ↔ 이름 매핑 흡수
-  document.querySelectorAll('[data-ootd-id], [data-cloth-id], [data-item-id]').forEach(el => {
-    const id = el.getAttribute('data-ootd-id') || el.getAttribute('data-cloth-id') || el.getAttribute('data-item-id');
-    const txt = (el.textContent || '').replace(/[✏️✕×]/g, '').trim();
-    if (id && txt) {
-      window.mingleClosetLookup[String(id)] = {
-        ...(window.mingleClosetLookup[String(id)] || {}),
-        name: txt
-      };
-    }
-  });
+  // 오늘 페이지 OOTD 버튼의 onclick / data-* 에서 ID ↔ 이름 매핑 흡수
+  const ootdCard = findTodayOotdCard();
+  if (ootdCard) {
+    ootdCard.querySelectorAll('button, [data-id], [data-ootd-id], [data-cloth-id]').forEach(el => {
+      const onclickStr = el.getAttribute('onclick') || '';
+      const idFromAttr = el.getAttribute('data-ootd-id') || el.getAttribute('data-cloth-id') || el.getAttribute('data-id');
+      const idMatches = onclickStr.match(/['"]([^'"]+)['"]/g) || [];
+      const cleanTxt = (el.textContent || '').replace(/[✏️✕×+추가]/g, '').trim();
+      if (!cleanTxt || cleanTxt.length > 30) return;
+
+      if (idFromAttr) {
+        window.mingleClosetLookup[String(idFromAttr)] = {
+          ...(window.mingleClosetLookup[String(idFromAttr)] || {}),
+          name: cleanTxt
+        };
+      }
+      idMatches.forEach(quoted => {
+        const token = quoted.slice(1, -1);
+        if (token && !['top', 'bottom', 'outer', 'dress', 'shoes', 'acc', 'socks', '상의', '하의', '아우터', '원피스', '신발', '잡화'].includes(token)) {
+          window.mingleClosetLookup[token] = {
+            ...(window.mingleClosetLookup[token] || {}),
+            name: cleanTxt
+          };
+        }
+      });
+    });
+  }
 }
 
 function preloadMingleClosetItems() {
@@ -15714,17 +15748,17 @@ function preloadMingleClosetItems() {
 
 function resolveOotdTokenInfo(rawStr) {
   const s = String(rawStr || '').trim();
-  if (!s) return null;
+  if (!s || s.startsWith('#')) return null;
   syncClosetLookupFromWindowAndDom();
   const hit = window.mingleClosetLookup[s];
   if (hit && hit.name) return hit;
-  if (/^(cloth|closet|ootd|item|sock|top|bottom|dress|outer)_[a-z0-9_-]+$/i.test(s)) return null;
+  if (/^(cloth|closet|ootd|item|sock|top|bottom|dress|outer|shoes|acc)_[a-z0-9_-]+$/i.test(s)) return null;
   return { name: s, color: '' };
 }
 
 function extractCalOotdDetails(dayDoc) {
   if (!dayDoc) return { color: '', items: [], memo: '' };
-  const ootd = dayDoc.ootd || {};
+  const ootd = (dayDoc.ootd && typeof dayDoc.ootd === 'object') ? dayDoc.ootd : {};
   const rawColor = String(ootd.color || dayDoc.ootdColor || '').trim();
   const items = [];
   const seenNames = new Set();
@@ -15737,10 +15771,13 @@ function extractCalOotdDetails(dayDoc) {
     }
   };
 
+  const skipOotdKeys = new Set(['color', 'memo', 'text', 'date', 'updatedAt', 'createdAt', 'note']);
+
   const collectRecursive = (node, depth = 0) => {
     if (!node || depth > 3) return;
     if (typeof node === 'string') {
-      pushItem(node);
+      // 콤마로 연결된 복수 이름도 분리 지원
+      node.split(',').forEach(part => pushItem(part));
       return;
     }
     if (Array.isArray(node)) {
@@ -15758,26 +15795,37 @@ function extractCalOotdDetails(dayDoc) {
       } else if (node.id && typeof node.id === 'string') {
         pushItem(node.id);
       } else {
-        Object.values(node).forEach(v => collectRecursive(v, depth + 1));
+        Object.entries(node).forEach(([k, v]) => {
+          if (depth === 0 && skipOotdKeys.has(k)) return;
+          collectRecursive(v, depth + 1);
+        });
       }
     }
   };
 
-  collectRecursive(dayDoc.ootdSelected);
-  collectRecursive(ootd.selected);
-  collectRecursive(ootd.items);
-  collectRecursive(ootd.clothes);
-  collectRecursive(dayDoc.ootdItems);
-  collectRecursive(dayDoc.clothes);
-  collectRecursive(dayDoc.selectedOotd);
-  collectRecursive(dayDoc.socksSelected);
+  // dayDoc.ootd 객체 전체 + 각종 OOTD 필드 탐색
+  collectRecursive(ootd, 0);
+  collectRecursive(dayDoc.ootdSelected, 1);
+  collectRecursive(dayDoc.ootdItems, 1);
+  collectRecursive(dayDoc.clothes, 1);
+  collectRecursive(dayDoc.selectedOotd, 1);
+  collectRecursive(dayDoc.socksSelected, 1);
+
+  Object.entries(dayDoc).forEach(([k, v]) => {
+    if (/^ootd(top|bottom|outer|dress|shoes|acc|bag|hat|sock)/i.test(k)) {
+      collectRecursive(v, 1);
+    }
+  });
 
   if (ootd.text && String(ootd.text).trim()) {
     pushItem(ootd.text);
   }
 
   const memo = ootd.memo ? String(ootd.memo).trim() : '';
-  const isDefaultUntouchedBeige = rawColor.toLowerCase() === '#ecdcc9' && items.length === 0 && !memo;
+
+  // 옷이나 메모 없이 기본 베이지 계열만 자동 저장된 날은 미기록으로 필터링
+  const defaultBeigeSet = new Set(['#ecdcc9', '#e8d8c8', '#e5d5b8', '#f5ebe0', '#ede0d4', '#d6c2a8', '#e6d5b8', '#f3e5ab']);
+  const isDefaultUntouchedBeige = defaultBeigeSet.has(rawColor.toLowerCase()) && items.length === 0 && !memo;
   const color = isDefaultUntouchedBeige ? '' : (rawColor || (items[0] && items[0].color) || '');
 
   return { color, items, memo };
@@ -15828,9 +15876,9 @@ function jumpMingleCalendarToToday() {
   mingleCalSelectedDateKey = todayStr;
 
   if (typeof jumpToRealToday === 'function') {
-    const prevTab = document.querySelector('#tab-schedule:not(.hidden)') ? 'schedule' : null;
+    const isScheduleVisible = !!findMingleCalendarCard()?.card?.offsetParent;
     jumpToRealToday();
-    if (prevTab && typeof switchTab === 'function') switchTab('schedule');
+    if (isScheduleVisible && typeof switchTab === 'function') switchTab('schedule');
   }
   if (typeof origRenderAccountBookCalendar === 'function') {
     origRenderAccountBookCalendar();
@@ -15844,14 +15892,15 @@ function openDayFromCalendarBriefing(dateKey) {
   if (typeof switchTab === 'function') switchTab('day');
 
   setTimeout(() => {
+    const cur = getActiveTodayDateKey();
     if (typeof loadDayData === 'function') {
       loadDayData(dateKey);
     } else if (typeof loadDateData === 'function') {
       loadDateData(dateKey);
     } else if (typeof selectDate === 'function') {
       selectDate(dateKey);
-    } else if (typeof changeDateByOffset === 'function' && typeof currentDate === 'string') {
-      const [cy, cm, cd] = currentDate.split('-').map(Number);
+    } else if (typeof changeDateByOffset === 'function' && cur) {
+      const [cy, cm, cd] = cur.split('-').map(Number);
       const [ty, tm, td] = dateKey.split('-').map(Number);
       const curObj = new Date(cy, cm - 1, cd);
       const tgtObj = new Date(ty, tm - 1, td);
@@ -15864,7 +15913,7 @@ function openDayFromCalendarBriefing(dateKey) {
       }
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, 30);
+  }, 40);
 }
 
 function extractLegacyCalendarCellItems(cell, dayNum) {
@@ -15937,9 +15986,10 @@ function enhanceMingleCalendarUI() {
   preloadMingleClosetItems();
   subscribeMingleCalMonth(ymStr);
 
-  if (typeof currentDate === 'string' && currentDate.startsWith(ymStr) && window.currentDayData) {
-    window.mingleCalDaysCache[currentDate] = {
-      ...(window.mingleCalDaysCache[currentDate] || {}),
+  const activeDayKey = getActiveTodayDateKey();
+  if (activeDayKey && activeDayKey.startsWith(ymStr) && window.currentDayData) {
+    window.mingleCalDaysCache[activeDayKey] = {
+      ...(window.mingleCalDaysCache[activeDayKey] || {}),
       ...window.currentDayData
     };
   }
@@ -16448,39 +16498,58 @@ function resetWeatherMoodOptions() {
 document.addEventListener('change', (e) => {
   const target = e.target;
   if (!target || (target.id !== 'todayWeatherSelect' && target.id !== 'todayMoodSelect')) return;
-  if (typeof currentDate !== 'string' || !currentDate) return;
+  const dateKey = getActiveTodayDateKey();
+  if (!dateKey) return;
 
   const field = target.id === 'todayWeatherSelect' ? 'weather' : 'mood';
   const val = target.value || '';
 
   window.currentDayData = window.currentDayData || {};
   window.currentDayData[field] = val;
-  window.mingleCalDaysCache[currentDate] = {
-    ...(window.mingleCalDaysCache[currentDate] || {}),
+  window.mingleCalDaysCache[dateKey] = {
+    ...(window.mingleCalDaysCache[dateKey] || {}),
     [field]: val
   };
 
   refreshWeatherMoodTriggerButtons();
 
   if (db) {
-    db.collection('days').doc(currentDate).set({ [field]: val }, { merge: true }).catch(console.error);
+    db.collection('days').doc(dateKey).set({ [field]: val }, { merge: true }).catch(console.error);
   }
   enhanceMingleCalendarUI();
 });
 
 // =========================================================================
-// ⏱️ 1. 오늘 페이지 타임테이블 모눈 블록 높이 원복 (28px 고정)
+// ⏱️ 1. 오늘 페이지 타임테이블 모눈 블록 높이 원복 (ID 무관 직접 탐색 + 28px 고정)
 // =========================================================================
-function restoreMingleTimetableBlockHeights() {
-  const grid = document.getElementById('timetableGrid') ||
-    Array.from(document.querySelectorAll('#tab-day div')).find(d => d.className && d.className.includes('grid-cols-7') && (d.textContent || '').includes(':00') && (d.textContent || '').includes(':50'));
-  if (!grid) return;
+function findTimetableContainer() {
+  const byId = document.getElementById('timetableGrid') || document.getElementById('timeTableGrid') || document.getElementById('timetableContainer');
+  if (byId) return byId;
 
-  Array.from(grid.children).forEach((el, idx) => {
-    // 첫 7칸(시, :00 ~ :50 헤더) 제외, 시간표 행의 각 칸 높이 복원
-    if (idx >= 7) {
-      el.style.minHeight = '28px';
-      if (!el.style.display) {
+  const candidates = Array.from(document.querySelectorAll('div, table'));
+  for (const el of candidates) {
+    if (el.closest('#modalMinglelim') || el.closest('#mingleCalEnhancedToolbar')) continue;
+    const t = el.textContent || '';
+    if (t.includes(':00') && t.includes(':10') && t.includes(':50') && (t.includes('07') || t.includes('08') || t.includes('09'))) {
+      // 너무 큰 상위 래퍼(전체 페이지)가 아닌 실제 표 컨테이너 선택
+      if (t.length < 3500) return el;
+    }
+  }
+  return null;
+}
+
+function restoreMingleTimetableBlockHeights() {
+  const container = findTimetableContainer();
+  if (!container) return;
+
+  // 1) grid-cols-7 행 또는 단일 그리드 내부의 모든 칸 높이 복원
+  container.querySelectorAll('button, td, div').forEach(el => {
+    // 자식이 없는 말단 블록이거나, 텍스트가 1개 라벨만 있는 시간 칸
+    if (el.children.length === 0) {
+      const cls = el.className || '';
+      if (cls.includes('rounded') || cls.includes('border') || cls.includes('bg-') || cls.includes('cursor-pointer')) {
+        el.style.minHeight = '28px';
+        el.style.height = '28px';
         el.style.display = 'flex';
         el.style.alignItems = 'center';
         el.style.justifyContent = 'center';
@@ -16517,7 +16586,6 @@ function getMediaEffectiveSortDate(item) {
   pushDate(item.date);
   pushDate(item.startDate);
 
-  // 회차별 감상 로그(logs / episodes / watchLogs)에서 가장 최근 시청일 추출
   const logArrays = [item.logs, item.episodes, item.watchLogs, item.history];
   logArrays.forEach(arr => {
     if (Array.isArray(arr)) {
@@ -16566,9 +16634,7 @@ function sortMingleMediaCollectionsInPlace() {
 function enhanceMingleMediaArchive() {
   sortMingleMediaCollectionsInPlace();
 
-  // DOM 카드 영역도 상태(보는 중 > 완주 > 보고싶음 > 보류·하차) & 날짜 최신순 보장
-  const tabDrawer = document.getElementById('tab-drawer') || document.body;
-  const cardContainers = Array.from(tabDrawer.querySelectorAll('div')).filter(div => {
+  const cardContainers = Array.from(document.querySelectorAll('div')).filter(div => {
     const kids = Array.from(div.children);
     if (kids.length < 2) return false;
     return kids.every(k => {
@@ -16596,7 +16662,6 @@ function enhanceMingleMediaArchive() {
     cards.forEach(c => container.appendChild(c));
   });
 
-  // 🔢 회차 드롭다운 '4회차+' -> 'n회차 (직접 입력)' 업그레이드
   document.querySelectorAll('select').forEach(sel => {
     const opts = Array.from(sel.options);
     const plusOpt = opts.find(o => o.textContent.includes('4회차+'));
@@ -16691,6 +16756,26 @@ function detectMingleOotdColor(nameStr) {
   return '';
 }
 
+function findTodayOotdCard() {
+  const byId = document.getElementById('ootdCard') || document.getElementById('todayOotdCard') || document.getElementById('ootdSection');
+  if (byId) return byId;
+
+  const candidates = Array.from(document.querySelectorAll('div, section'));
+  let best = null;
+  let bestLen = Infinity;
+  for (const el of candidates) {
+    if (el.closest('#modalMinglelim') || el.closest('#mingleCalEnhancedToolbar')) continue;
+    const t = el.textContent || '';
+    if (t.includes('OOTD') && (t.includes('상의') || t.includes('하의') || t.includes('아우터') || t.includes('원피스'))) {
+      if (t.length < bestLen && t.length > 20) {
+        best = el;
+        bestLen = t.length;
+      }
+    }
+  }
+  return best;
+}
+
 // 🧦 양말 데이터 (100% Firebase 동기화)
 let mingleSocksCloset = [];
 let mingleSocksSubscribed = false;
@@ -16721,14 +16806,7 @@ function saveMingleSocksClosetToFirebase() {
 }
 
 function renderMingleOotdSocksSection() {
-  const dayTab = document.getElementById('tab-day');
-  if (!dayTab) return;
-
-  // OOTD 카드 찾기
-  const ootdCard = Array.from(dayTab.querySelectorAll('div')).find(d => {
-    const t = d.textContent || '';
-    return t.includes('OOTD') && (t.includes('상의') || t.includes('하의') || t.includes('아우터')) && d.className.includes('rounded');
-  });
+  const ootdCard = findTodayOotdCard();
   if (!ootdCard) return;
 
   let socksBox = document.getElementById('mingleOotdSocksSection');
@@ -16738,14 +16816,18 @@ function renderMingleOotdSocksSection() {
     ootdCard.appendChild(socksBox);
   }
 
+  const activeDate = getActiveTodayDateKey();
+  const cachedDay = (activeDate && window.mingleCalDaysCache[activeDate]) || {};
   const curDay = window.currentDayData || {};
-  const selectedIds = Array.isArray(curDay.socksSelected) ? curDay.socksSelected : [];
+  const selectedIds = Array.isArray(curDay.socksSelected)
+    ? curDay.socksSelected
+    : (Array.isArray(cachedDay.socksSelected) ? cachedDay.socksSelected : []);
 
   socksBox.className = 'mt-2.5 pt-2.5 border-t border-stone-100 space-y-2';
   socksBox.innerHTML = `
     <div class="flex items-center justify-between gap-1.5">
-      <span class="text-[11px] font-bold text-stone-700">🧦 양말</span>
-      <div class="flex items-center gap-1 flex-1 max-w-[230px]">
+      <span class="text-[11px] font-bold text-stone-700 shrink-0">🧦 양말</span>
+      <div class="flex items-center gap-1 flex-1 max-w-[240px]">
         <input type="text" id="newMingleSockNameInput" placeholder="예: 연두 골지 양말" class="flex-1 bg-stone-50 border border-stone-200 rounded-lg px-2 py-1 text-[11px] focus:outline-none focus:border-amber-400">
         <button type="button" onclick="addMingleSockItem()" class="bg-stone-800 hover:bg-stone-900 text-white px-2.5 py-1 rounded-lg text-[10px] font-bold shrink-0">+ 추가</button>
       </div>
@@ -16789,9 +16871,13 @@ function addMingleSockItem() {
 }
 
 function toggleMingleSockToday(sockId, forceSelect = null) {
-  if (typeof currentDate !== 'string' || !currentDate) return;
+  const dateKey = getActiveTodayDateKey();
+  if (!dateKey) return;
+
   window.currentDayData = window.currentDayData || {};
-  const prev = Array.isArray(window.currentDayData.socksSelected) ? [...window.currentDayData.socksSelected] : [];
+  const prev = Array.isArray(window.currentDayData.socksSelected)
+    ? [...window.currentDayData.socksSelected]
+    : (Array.isArray(window.mingleCalDaysCache[dateKey]?.socksSelected) ? [...window.mingleCalDaysCache[dateKey].socksSelected] : []);
   const exists = prev.includes(sockId);
 
   let next;
@@ -16799,8 +16885,8 @@ function toggleMingleSockToday(sockId, forceSelect = null) {
   else next = exists ? prev.filter(x => x !== sockId) : [...prev, sockId];
 
   window.currentDayData.socksSelected = next;
-  window.mingleCalDaysCache[currentDate] = {
-    ...(window.mingleCalDaysCache[currentDate] || {}),
+  window.mingleCalDaysCache[dateKey] = {
+    ...(window.mingleCalDaysCache[dateKey] || {}),
     socksSelected: next
   };
 
@@ -16808,7 +16894,7 @@ function toggleMingleSockToday(sockId, forceSelect = null) {
   enhanceMingleCalendarUI();
 
   if (db) {
-    db.collection('days').doc(currentDate).set({ socksSelected: next }, { merge: true }).catch(console.error);
+    db.collection('days').doc(dateKey).set({ socksSelected: next }, { merge: true }).catch(console.error);
   }
 }
 
@@ -16820,21 +16906,56 @@ function deleteMingleSockItem(sockId) {
 
 // 🎨 기존 OOTD 옷 추가 시 한국어 색상 자동 매칭 & 전용 수정 모달 (prompt 완전 제거)
 let activeMingleOotdEditPayload = null;
+let ootdHooksInitialized = false;
+
+function findClosetItemByIdOrName(itemId, rawName) {
+  let foundItem = null;
+  const searchIn = (node, depth = 0) => {
+    if (!node || foundItem || depth > 4) return;
+    if (Array.isArray(node)) {
+      for (const el of node) {
+        if (el && typeof el === 'object') {
+          const eid = el.id || el.itemId || el.key;
+          const ename = el.name || el.title || el.label || el.text;
+          if ((itemId && String(eid) === String(itemId)) || (rawName && ename === rawName)) {
+            foundItem = el;
+            return;
+          }
+          searchIn(el, depth + 1);
+        }
+      }
+      return;
+    }
+    if (typeof node === 'object') {
+      Object.values(node).forEach(val => {
+        if (val && typeof val === 'object') searchIn(val, depth + 1);
+      });
+    }
+  };
+
+  Object.keys(window).forEach(k => {
+    if (foundItem || !/ootd|closet|cloth|wardrobe|setting|data/i.test(k)) return;
+    try { searchIn(window[k], 0); } catch (e) {}
+  });
+  return foundItem;
+}
 
 function hookOotdColorAndEditModal() {
-  // 1. 새 옷 이름 입력 시 컬러 인풋 자동 매칭
+  if (ootdHooksInitialized) return;
+  ootdHooksInitialized = true;
+
+  // 1. OOTD 카드 내 이름 입력 시 컬러 인풋 자동 매칭
   document.addEventListener('input', (e) => {
     const inp = e.target;
     if (!inp || inp.tagName !== 'INPUT' || inp.type !== 'text') return;
-    const container = inp.closest('#tab-day');
-    if (!container) return;
-    const parentText = (inp.parentElement?.parentElement?.textContent || '');
-    if (!/OOTD|상의|하의|원피스|아우터|신발|잡화/i.test(parentText)) return;
+    const ootdCard = findTodayOotdCard();
+    if (!ootdCard || !ootdCard.contains(inp)) return;
 
     const detected = detectMingleOotdColor(inp.value);
     if (!detected) return;
     const colorInp = inp.parentElement?.querySelector('input[type="color"]') ||
-      inp.parentElement?.parentElement?.querySelector('input[type="color"]');
+      inp.parentElement?.parentElement?.querySelector('input[type="color"]') ||
+      ootdCard.querySelector('input[type="color"]');
     if (colorInp) {
       colorInp.value = detected;
       colorInp.dispatchEvent(new Event('input', { bubbles: true }));
@@ -16842,36 +16963,28 @@ function hookOotdColorAndEditModal() {
     }
   });
 
-  // 2. OOTD 수정 버튼 클릭 시 window.prompt 대신 전용 모달 가로채기
+  // 2. OOTD 수정 버튼(✏️) 클릭 시 전용 수정 모달 가로채기
   document.addEventListener('click', (e) => {
     const btn = e.target.closest('button');
     if (!btn) return;
+    const ootdCard = findTodayOotdCard();
+    if (!ootdCard || !ootdCard.contains(btn)) return;
+    if (btn.closest('#mingleOotdSocksSection')) return;
+
     const onclickAttr = btn.getAttribute('onclick') || '';
-    const isOotdEditBtn = /editOotd|editCloset|editCloth|editWardrobe/i.test(onclickAttr) ||
-      (btn.closest('#tab-day') && (btn.textContent || '').includes('✏️') && /상의|하의|원피스|아우터|신발|잡화|OOTD/.test(btn.closest('div')?.parentElement?.textContent || ''));
+    const btnText = btn.textContent || '';
+    if (!/edit/i.test(onclickAttr) && !btnText.includes('✏️') && !btnText.includes('수정')) return;
 
-    if (!isOotdEditBtn) return;
+    const idMatch = onclickAttr.match(/['"]([^'"]+)['"]/g);
+    let itemId = '';
+    if (idMatch && idMatch.length > 0) {
+      const lastArg = idMatch[idMatch.length - 1].slice(1, -1);
+      itemId = lastArg;
+    }
 
-    // 기존 item ID 또는 이름 추출
-    const idMatch = onclickAttr.match(/['"]([^'"]+)['"]/);
     const chipEl = btn.closest('[data-id], [data-cloth-id], [data-ootd-id], div, span');
     const rawName = (chipEl?.textContent || '').replace(/[✏️✕×]/g, '').trim();
-    const itemId = idMatch ? idMatch[1] : (chipEl?.getAttribute('data-id') || chipEl?.getAttribute('data-cloth-id') || '');
-
-    let foundItem = null;
-    Object.keys(window).forEach(k => {
-      if (foundItem || !/ootd|closet|cloth|wardrobe/i.test(k)) return;
-      const val = window[k];
-      if (Array.isArray(val)) {
-        foundItem = val.find(it => it && (String(it.id) === String(itemId) || it.name === rawName));
-      } else if (val && typeof val === 'object') {
-        Object.values(val).forEach(sub => {
-          if (!foundItem && Array.isArray(sub)) {
-            foundItem = sub.find(it => it && (String(it.id) === String(itemId) || it.name === rawName));
-          }
-        });
-      }
-    });
+    const foundItem = findClosetItemByIdOrName(itemId, rawName);
 
     if (foundItem) {
       e.preventDefault();
@@ -16879,9 +16992,9 @@ function hookOotdColorAndEditModal() {
       openMingleOotdEditModal({
         source: 'closet',
         itemRef: foundItem,
-        id: foundItem.id,
-        name: foundItem.name || rawName,
-        color: foundItem.color || detectMingleOotdColor(foundItem.name || rawName) || '#ecdcc9'
+        id: foundItem.id || itemId,
+        name: foundItem.name || foundItem.title || rawName,
+        color: foundItem.color || foundItem.hex || detectMingleOotdColor(foundItem.name || rawName) || '#ecdcc9'
       });
     }
   }, true);
@@ -16973,19 +17086,21 @@ function saveMingleOotdEditModal() {
   }
 
   if (activeMingleOotdEditPayload.itemRef) {
-    activeMingleOotdEditPayload.itemRef.name = nextName;
+    if ('name' in activeMingleOotdEditPayload.itemRef) activeMingleOotdEditPayload.itemRef.name = nextName;
+    if ('title' in activeMingleOotdEditPayload.itemRef) activeMingleOotdEditPayload.itemRef.title = nextName;
+    if ('label' in activeMingleOotdEditPayload.itemRef) activeMingleOotdEditPayload.itemRef.label = nextName;
     activeMingleOotdEditPayload.itemRef.color = nextColor;
     registerClosetItemToLookup(activeMingleOotdEditPayload.itemRef);
   }
   closeMingleOotdEditModal();
 
-  // 기존 앱의 옷장 저장 및 UI 갱신 함수 호출
   if (typeof saveClosetToFirebase === 'function') saveClosetToFirebase();
   else if (typeof saveOotdCloset === 'function') saveOotdCloset();
   else if (typeof saveSettings === 'function') saveSettings();
   else if (typeof saveAllData === 'function') saveAllData();
 
   if (typeof renderOotdCloset === 'function') renderOotdCloset();
+  else if (typeof renderOotd === 'function') renderOotd();
   else if (typeof applyDayDataToUI === 'function' && window.currentDayData) applyDayDataToUI(window.currentDayData);
 
   enhanceMingleCalendarUI();
@@ -17001,7 +17116,6 @@ const DEFAULT_MEAL_MENU_PRESETS = [
 
 let mingleMealMenuPresets = [...DEFAULT_MEAL_MENU_PRESETS];
 let mingleMealPresetsSubscribed = false;
-let mealManageModalOpen = false;
 
 function subscribeMingleMealPresets() {
   if (!db || mingleMealPresetsSubscribed) return;
@@ -17037,30 +17151,54 @@ function parseMealStringToArray(rawStr) {
     .filter(Boolean);
 }
 
+function findTodayMealCard() {
+  const byId = document.getElementById('mealCard') || document.getElementById('todayMealCard') || document.getElementById('dietCard');
+  if (byId) return byId;
+
+  const candidates = Array.from(document.querySelectorAll('div, section'));
+  let best = null;
+  let bestLen = Infinity;
+  for (const el of candidates) {
+    if (el.closest('#modalMinglelim') || el.closest('#mingleCalEnhancedToolbar')) continue;
+    const t = el.textContent || '';
+    if ((t.includes('식단') || t.includes('식사')) && t.includes('아침') && (t.includes('점심') || t.includes('저녁'))) {
+      if (t.length < bestLen && t.length > 20) {
+        best = el;
+        bestLen = t.length;
+      }
+    }
+  }
+  return best;
+}
+
 function findTodayMealInputs() {
-  const dayTab = document.getElementById('tab-day');
-  if (!dayTab) return [];
+  const mealCard = findTodayMealCard();
+  const scope = mealCard || document;
 
   const slots = [
-    { key: 'breakfast', label: '아침', ids: ['mealBreakfast', 'todayBreakfast', 'breakfastInput'] },
-    { key: 'lunch', label: '점심', ids: ['mealLunch', 'todayLunch', 'lunchInput'] },
-    { key: 'dinner', label: '저녁', ids: ['mealDinner', 'todayDinner', 'dinnerInput'] },
-    { key: 'snack', label: '간식', ids: ['mealSnack', 'todaySnack', 'snackInput'] }
+    { key: 'breakfast', label: '아침', ids: ['mealBreakfast', 'todayBreakfast', 'breakfastInput', 'dietBreakfast'] },
+    { key: 'lunch', label: '점심', ids: ['mealLunch', 'todayLunch', 'lunchInput', 'dietLunch'] },
+    { key: 'dinner', label: '저녁', ids: ['mealDinner', 'todayDinner', 'dinnerInput', 'dietDinner'] },
+    { key: 'snack', label: '간식', ids: ['mealSnack', 'todaySnack', 'snackInput', 'dietSnack'] }
   ];
 
   const found = [];
+  const usedEls = new Set();
+
   slots.forEach(slot => {
     let inputEl = slot.ids.map(id => document.getElementById(id)).find(Boolean);
-    if (!inputEl) {
-      const candidates = Array.from(dayTab.querySelectorAll('input[type="text"], textarea'));
+    if (!inputEl && mealCard) {
+      const candidates = Array.from(scope.querySelectorAll('input[type="text"], input:not([type]), textarea'));
       inputEl = candidates.find(el => {
-        if (el.dataset.mlNotionMealAttached) return false;
+        if (usedEls.has(el) || el.id.startsWith('mlMealSearch_')) return false;
         const ph = el.placeholder || '';
-        const nearText = (el.parentElement?.textContent || '').trim();
-        return ph.includes(slot.label) || nearText.startsWith(slot.label);
+        const idName = `${el.id} ${el.name || ''}`.toLowerCase();
+        const rowTxt = (el.closest('div')?.textContent || '').trim();
+        return ph.includes(slot.label) || idName.includes(slot.key) || rowTxt.startsWith(slot.label);
       });
     }
     if (inputEl) {
+      usedEls.add(inputEl);
       found.push({ ...slot, inputEl });
     }
   });
@@ -17081,7 +17219,7 @@ function initMingleNotionMealUI() {
 
     const box = document.createElement('div');
     box.id = `mlNotionMealBox_${key}`;
-    box.className = 'w-full bg-stone-50/80 border border-stone-200/90 rounded-xl p-2 space-y-1.5';
+    box.className = 'w-full bg-stone-50/80 border border-stone-200/90 rounded-xl p-2 space-y-1.5 mt-1';
     inputEl.parentElement.insertBefore(box, inputEl.nextSibling);
 
     renderSingleNotionMealBox(key, label, inputEl);
@@ -17103,7 +17241,6 @@ function renderSingleNotionMealBox(key, label, inputEl) {
   const queryVal = queryInput ? queryInput.value.trim() : '';
   const qLower = queryVal.toLowerCase();
 
-  // 아직 선택되지 않은 메뉴 후보 필터링
   const availablePresets = mingleMealMenuPresets.filter(m => !selectedMenus.includes(m));
   const filteredPresets = qLower
     ? availablePresets.filter(m => m.toLowerCase().includes(qLower))
@@ -17113,7 +17250,6 @@ function renderSingleNotionMealBox(key, label, inputEl) {
     selectedMenus.some(m => m.toLowerCase() === qLower);
 
   box.innerHTML = `
-    <!-- 선택된 노션 멀티셀렉트 알약 태그 -->
     <div class="flex flex-wrap items-center gap-1">
       ${selectedMenus.map((menu, idx) => `
         <span class="inline-flex items-center gap-1 bg-emerald-100/90 text-emerald-950 border border-emerald-300/80 px-2 py-0.5 rounded-md text-[11px] font-bold">
@@ -17129,7 +17265,6 @@ function renderSingleNotionMealBox(key, label, inputEl) {
       <button type="button" onclick="openMingleMealManageModal()" class="text-[10px] text-stone-400 hover:text-stone-700 px-1 shrink-0" title="자주 먹는 메뉴 관리">⚙️</button>
     </div>
 
-    <!-- 실시간 필터 추천 칩 & 새 메뉴 즉시 등록 버튼 -->
     ${(filteredPresets.length > 0 || (queryVal && !exactExists)) ? `
       <div class="flex items-center gap-1 flex-wrap pt-1 border-t border-stone-200/60">
         ${queryVal && !exactExists ? `
@@ -17146,7 +17281,6 @@ function renderSingleNotionMealBox(key, label, inputEl) {
     ` : ''}
   `;
 
-  // 검색 입력 중이었다면 커서 위치 복원
   if (queryVal) {
     const newInp = document.getElementById(`mlMealSearch_${key}`);
     if (newInp) {
@@ -17208,7 +17342,6 @@ function removeMingleMealTag(key, idx) {
 }
 
 function openMingleMealManageModal() {
-  mealManageModalOpen = true;
   let modal = document.getElementById('modalMingleMealManage');
   if (!modal) {
     modal = document.createElement('div');
@@ -17221,7 +17354,6 @@ function openMingleMealManageModal() {
 }
 
 function closeMingleMealManageModal() {
-  mealManageModalOpen = false;
   document.getElementById('modalMingleMealManage')?.classList.add('hidden');
 }
 
@@ -17268,8 +17400,31 @@ function deleteMingleMealPreset(idx) {
 }
 
 // =========================================================================
-// 🔗 전체 기능 통합 초기화 및 기존 렌더 함수 후킹
+// 🔗 전체 기능 통합 초기화 및 DOM 변경 감지 (타임테이블·OOTD·식단 자동 유지)
 // =========================================================================
+let mingleDomObserverStarted = false;
+
+function startMingleDomObserver() {
+  if (mingleDomObserverStarted || !document.body) return;
+  mingleDomObserverStarted = true;
+
+  let rafScheduled = false;
+  const obs = new MutationObserver(() => {
+    if (rafScheduled) return;
+    rafScheduled = true;
+    requestAnimationFrame(() => {
+      rafScheduled = false;
+      restoreMingleTimetableBlockHeights();
+      if (!document.getElementById('mingleOotdSocksSection')) {
+        renderMingleOotdSocksSection();
+      }
+      initMingleNotionMealUI();
+    });
+  });
+
+  obs.observe(document.body, { childList: true, subtree: true });
+}
+
 function hookAllMingleEnhancements() {
   if (typeof window.applyDayDataToUI === 'function' && !window.applyDayDataToUI._mlAllWrapped) {
     const origApply = window.applyDayDataToUI;
@@ -17330,9 +17485,10 @@ function hookAllMingleEnhancements() {
   restoreMingleTimetableBlockHeights();
   enhanceMingleMediaArchive();
   enhanceMingleCalendarUI();
+  startMingleDomObserver();
 }
 
 window.addEventListener('DOMContentLoaded', () => {
-  setTimeout(hookAllMingleEnhancements, 350);
-  setTimeout(hookAllMingleEnhancements, 1100);
+  setTimeout(hookAllMingleEnhancements, 300);
+  setTimeout(hookAllMingleEnhancements, 1000);
 });
