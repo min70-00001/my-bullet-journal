@@ -14111,6 +14111,15 @@ let minglelimSelectedDate = null;
 let minglelimSearchQuery = '';
 let minglelimCalYear = new Date().getFullYear();
 let minglelimCalMonth = new Date().getMonth();
+
+// 통계 모달 상태
+let minglelimStatsMode = 'month'; // 'month' | 'year'
+let minglelimStatsYear = new Date().getFullYear();
+let minglelimStatsMonth = new Date().getMonth();
+
+// 수정 모달 상태
+let minglelimEditTarget = null; // { kind: 'post' | 'thread', postId, threadIdx?, topic }
+
 let minglelimSubscribed = false;
 let unsubMinglelimPosts = null;
 let unsubMinglelimMeta = null;
@@ -14163,6 +14172,7 @@ function subscribeMinglelimData() {
       snapshot.forEach(doc => list.push({ id: doc.id, ...doc.data() }));
       minglelimPosts = list;
       renderMinglelimAll();
+      renderMinglelimStatsModalContent();
     }, err => console.error('밍글림 피드 구독 오류:', err));
 
   unsubMinglelimMeta = db.collection('minglelim_meta').doc('settings')
@@ -14317,7 +14327,7 @@ function publishMinglelimQuickSeed() {
   showMinglelimToast('🌱 생각의 씨앗을 심었어요!');
 }
 
-// 🌲 전체 밍글림 모달 (달력 + 전체 피드 + 하트함)
+// 🌲 전체 밍글림 모달 (달력 + 통계 + 전체 피드 + 하트함)
 function openMinglelimModal() {
   if (!minglelimSubscribed) subscribeMinglelimData();
   if (minglelimSettings.defaultTopic && minglelimSettings.topics.includes(minglelimSettings.defaultTopic)) {
@@ -14365,17 +14375,21 @@ function openMinglelimModal() {
           </div>
         </div>
 
-        <!-- 📅 월별 미니 달력 -->
+        <!-- 📅 월별 미니 달력 + 통계 요약 바 -->
         <div class="bg-white rounded-2xl p-3 border border-stone-200/80 shadow-2xs space-y-2">
           <div class="flex items-center justify-between">
             <button type="button" onclick="changeMinglelimCalMonth(-1)" class="px-2 py-0.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-600 text-xs font-bold">◀</button>
-            <span id="minglelimCalTitle" class="text-xs font-bold text-stone-800"></span>
+            <div class="flex items-center gap-1.5">
+              <span id="minglelimCalTitle" class="text-xs font-bold text-stone-800"></span>
+              <button type="button" onclick="openMinglelimStatsModal('month')" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded-full text-[10px] font-bold transition">📊 통계</button>
+            </div>
             <button type="button" onclick="changeMinglelimCalMonth(1)" class="px-2 py-0.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-600 text-xs font-bold">▶</button>
           </div>
           <div class="grid grid-cols-7 gap-1 text-center text-[9px] font-bold text-stone-400">
             <span class="text-rose-400">일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span class="text-sky-400">토</span>
           </div>
           <div id="minglelimCalGrid" class="grid grid-cols-7 gap-1"></div>
+          <div id="minglelimCalSummaryBar" onclick="openMinglelimStatsModal('month')" class="pt-1.5 border-t border-stone-100 flex items-center justify-between text-[10px] text-stone-500 cursor-pointer hover:text-emerald-800 transition"></div>
         </div>
 
         <!-- 🔍 필터 탭 & 검색 -->
@@ -14423,6 +14437,219 @@ function openMinglelimModal() {
 
 function closeMinglelimModal() {
   document.getElementById('modalMinglelim')?.classList.add('hidden');
+}
+
+// 📊 밍글림 월간 · 연간 통계 모달
+function openMinglelimStatsModal(mode = 'month') {
+  minglelimStatsMode = mode;
+  minglelimStatsYear = minglelimCalYear;
+  minglelimStatsMonth = minglelimCalMonth;
+
+  let modal = document.getElementById('modalMinglelimStats');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'modalMinglelimStats';
+    document.body.appendChild(modal);
+  }
+
+  modal.className = 'fixed inset-0 z-[100] bg-black/45 backdrop-blur-xs flex items-center justify-center p-4';
+  modal.innerHTML = `
+    <div class="bg-white rounded-2xl p-4 max-w-sm w-full max-h-[86vh] flex flex-col shadow-2xl border border-emerald-200/80 overflow-hidden">
+      <div class="flex items-center justify-between border-b border-stone-100 pb-2.5 shrink-0">
+        <h4 class="text-xs font-bold text-stone-800 flex items-center gap-1"><span>📊</span> 밍글림 숲 통계</h4>
+        <button type="button" onclick="closeMinglelimStatsModal()" class="text-stone-400 hover:text-stone-600 text-sm font-bold px-1">✕</button>
+      </div>
+
+      <!-- 월간 / 연간 전환 탭 -->
+      <div class="flex gap-1.5 pt-3 shrink-0">
+        <button type="button" id="mlStatsTabMonth" onclick="setMinglelimStatsMode('month')" class="flex-1 py-1.5 rounded-xl text-[11px] font-bold transition">📅 월간 통계</button>
+        <button type="button" id="mlStatsTabYear" onclick="setMinglelimStatsMode('year')" class="flex-1 py-1.5 rounded-xl text-[11px] font-bold transition">🗓️ 연간 통계</button>
+      </div>
+
+      <!-- 기간 이동 바 -->
+      <div class="flex items-center justify-between bg-stone-50 border border-stone-200/70 rounded-xl px-3 py-1.5 mt-2 shrink-0">
+        <button type="button" onclick="shiftMinglelimStatsPeriod(-1)" class="text-stone-500 hover:text-stone-800 text-xs font-bold px-1">◀</button>
+        <span id="mlStatsPeriodTitle" class="text-xs font-bold text-stone-800"></span>
+        <button type="button" onclick="shiftMinglelimStatsPeriod(1)" class="text-stone-500 hover:text-stone-800 text-xs font-bold px-1">▶</button>
+      </div>
+
+      <!-- 통계 본문 -->
+      <div id="mlStatsBody" class="flex-1 overflow-y-auto no-scrollbar py-3 space-y-3.5 text-xs"></div>
+    </div>
+  `;
+
+  modal.classList.remove('hidden');
+  renderMinglelimStatsModalContent();
+}
+
+function closeMinglelimStatsModal() {
+  document.getElementById('modalMinglelimStats')?.classList.add('hidden');
+}
+
+function setMinglelimStatsMode(mode) {
+  minglelimStatsMode = mode;
+  renderMinglelimStatsModalContent();
+}
+
+function shiftMinglelimStatsPeriod(delta) {
+  if (minglelimStatsMode === 'month') {
+    minglelimStatsMonth += delta;
+    if (minglelimStatsMonth < 0) { minglelimStatsMonth = 11; minglelimStatsYear--; }
+    if (minglelimStatsMonth > 11) { minglelimStatsMonth = 0; minglelimStatsYear++; }
+  } else {
+    minglelimStatsYear += delta;
+  }
+  renderMinglelimStatsModalContent();
+}
+
+function renderMinglelimStatsModalContent() {
+  const body = document.getElementById('mlStatsBody');
+  const titleEl = document.getElementById('mlStatsPeriodTitle');
+  const tabM = document.getElementById('mlStatsTabMonth');
+  const tabY = document.getElementById('mlStatsTabYear');
+  if (!body || !titleEl) return;
+
+  if (tabM) tabM.className = `flex-1 py-1.5 rounded-xl text-[11px] font-bold transition ${minglelimStatsMode === 'month' ? 'bg-emerald-600 text-white' : 'bg-stone-100 text-stone-500'}`;
+  if (tabY) tabY.className = `flex-1 py-1.5 rounded-xl text-[11px] font-bold transition ${minglelimStatsMode === 'year' ? 'bg-emerald-600 text-white' : 'bg-stone-100 text-stone-500'}`;
+
+  const yStr = String(minglelimStatsYear);
+  const mStr = String(minglelimStatsMonth + 1).padStart(2, '0');
+  const prefix = minglelimStatsMode === 'month' ? `${yStr}-${mStr}` : `${yStr}-`;
+
+  titleEl.innerText = minglelimStatsMode === 'month'
+    ? `${minglelimStatsYear}년 ${minglelimStatsMonth + 1}월`
+    : `${minglelimStatsYear}년 연간 결산`;
+
+  const realSeeds = minglelimPosts.filter(p => p.type !== 'avatar_log' && (p.date || '').startsWith(prefix));
+
+  let seedCount = realSeeds.length;
+  let threadCount = 0;
+  let likedCount = 0;
+  const activeDates = new Set();
+  const dayCounts = {};
+  const topicCounts = {};
+  const avatarCounts = {};
+  const monthlyCounts = Array(12).fill(0);
+
+  realSeeds.forEach(p => {
+    if (p.date) {
+      activeDates.add(p.date);
+      dayCounts[p.date] = (dayCounts[p.date] || 0) + 1;
+      const mIdx = parseInt(p.date.slice(5, 7), 10) - 1;
+      if (mIdx >= 0 && mIdx < 12) monthlyCounts[mIdx] += 1;
+    }
+    if (p.liked) likedCount += 1;
+
+    const tKey = p.topic && p.topic.trim() ? p.topic.trim() : '🏷️ 주제 없음';
+    topicCounts[tKey] = (topicCounts[tKey] || 0) + 1;
+
+    const avKey = p.avatar || '🐱';
+    avatarCounts[avKey] = (avatarCounts[avKey] || 0) + 1;
+
+    const ths = Array.isArray(p.threads) ? p.threads : [];
+    threadCount += ths.length;
+    ths.forEach(th => {
+      if (th.liked) likedCount += 1;
+      if (th.date) activeDates.add(th.date);
+    });
+  });
+
+  // 최다 기록일 찾기
+  let bestDayText = '-';
+  let bestDayMax = 0;
+  Object.entries(dayCounts).forEach(([d, c]) => {
+    if (c > bestDayMax) {
+      bestDayMax = c;
+      bestDayText = `${d.slice(5).replace('-', '.')} (${c}개)`;
+    }
+  });
+
+  // 주제별 분포 HTML
+  const sortedTopics = Object.entries(topicCounts).sort((a, b) => b[1] - a[1]);
+  const topicBarsHtml = sortedTopics.length > 0 ? sortedTopics.map(([topic, cnt]) => {
+    const pct = seedCount > 0 ? Math.round((cnt / seedCount) * 100) : 0;
+    return `
+      <div class="space-y-1">
+        <div class="flex items-center justify-between text-[11px]">
+          <span class="font-bold text-stone-700">${escapeMinglelimHtml(topic)}</span>
+          <span class="font-mono text-stone-500">${cnt}개 (${pct}%)</span>
+        </div>
+        <div class="w-full h-1.5 bg-stone-100 rounded-full overflow-hidden">
+          <div class="h-full bg-emerald-500 rounded-full" style="width: ${pct}%"></div>
+        </div>
+      </div>
+    `;
+  }).join('') : '<p class="text-[11px] text-stone-400 text-center py-2">기록된 씨앗이 없어요 🌱</p>';
+
+  // 연간 모드일 때 1~12월 월별 추이 HTML
+  const maxMonthVal = Math.max(...monthlyCounts, 1);
+  const yearlyMonthlyHtml = minglelimStatsMode === 'year' ? `
+    <div class="bg-stone-50 p-3 rounded-xl border border-stone-200/80 space-y-2">
+      <div class="font-bold text-stone-700 text-[11px]">📈 월별 씨앗 심기 추이</div>
+      <div class="grid grid-cols-6 gap-1.5 pt-1">
+        ${monthlyCounts.map((cnt, idx) => {
+          const isCur = idx === minglelimCalMonth && minglelimStatsYear === minglelimCalYear;
+          return `
+            <div class="p-1.5 rounded-lg border text-center ${cnt > 0 ? 'bg-emerald-50/90 border-emerald-200' : 'bg-white border-stone-100'} ${isCur ? 'ring-1 ring-emerald-500' : ''}">
+              <div class="text-[9px] text-stone-400 font-bold">${idx + 1}월</div>
+              <div class="text-[11px] font-mono font-bold ${cnt > 0 ? 'text-emerald-800' : 'text-stone-300'} mt-0.5">${cnt}</div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    </div>
+  ` : '';
+
+  // 프사별 기록 수 HTML
+  const sortedAvatars = Object.entries(avatarCounts).sort((a, b) => b[1] - a[1]);
+  const avatarChipsHtml = sortedAvatars.length > 0 ? `
+    <div class="bg-stone-50 p-3 rounded-xl border border-stone-200/80 space-y-2">
+      <div class="font-bold text-stone-700 text-[11px]">🐱 프사 무드 분포</div>
+      <div class="flex flex-wrap gap-1.5">
+        ${sortedAvatars.map(([av, cnt]) => `
+          <span class="inline-flex items-center gap-1 bg-white border border-stone-200 px-2 py-1 rounded-lg text-[11px] font-bold text-stone-700 shadow-2xs">
+            <span>${escapeMinglelimHtml(av)}</span>
+            <span class="font-mono text-emerald-700">${cnt}</span>
+          </span>
+        `).join('')}
+      </div>
+    </div>
+  ` : '';
+
+  body.innerHTML = `
+    <!-- 핵심 수치 3칸 -->
+    <div class="grid grid-cols-3 gap-2 text-center">
+      <div class="bg-emerald-50/70 border border-emerald-200/80 p-2.5 rounded-xl">
+        <div class="text-[10px] text-emerald-800 font-bold">🌱 씨앗</div>
+        <div class="text-base font-bold font-mono text-emerald-950 mt-0.5">${seedCount}개</div>
+      </div>
+      <div class="bg-teal-50/70 border border-teal-200/80 p-2.5 rounded-xl">
+        <div class="text-[10px] text-teal-800 font-bold">🌿 곁가지</div>
+        <div class="text-base font-bold font-mono text-teal-950 mt-0.5">${threadCount}개</div>
+      </div>
+      <div class="bg-rose-50/70 border border-rose-200/80 p-2.5 rounded-xl">
+        <div class="text-[10px] text-rose-700 font-bold">❤️ 하트 찜</div>
+        <div class="text-base font-bold font-mono text-rose-900 mt-0.5">${likedCount}개</div>
+      </div>
+    </div>
+
+    <!-- 활동일 & 피크데이 요약 -->
+    <div class="flex items-center justify-between bg-stone-50 border border-stone-200/70 rounded-xl px-3 py-2 text-[11px]">
+      <span class="text-stone-500">숲 방문일 <b class="text-stone-800 font-mono">${activeDates.size}일</b></span>
+      <span class="text-stone-300">|</span>
+      <span class="text-stone-500">최다 기록일 <b class="text-emerald-800 font-mono">${bestDayText}</b></span>
+    </div>
+
+    ${yearlyMonthlyHtml}
+
+    <!-- 주제별 분포 -->
+    <div class="bg-stone-50 p-3 rounded-xl border border-stone-200/80 space-y-2.5">
+      <div class="font-bold text-stone-700 text-[11px]">🏷️ 주제별 씨앗 분포</div>
+      ${topicBarsHtml}
+    </div>
+
+    ${avatarChipsHtml}
+  `;
 }
 
 // 🐱 프사 이모지 변경 팝업 (독립 최상단 z-[110])
@@ -14574,14 +14801,28 @@ function selectMinglelimCalDate(dateStr) {
 function renderMinglelimCalendar() {
   const titleEl = document.getElementById('minglelimCalTitle');
   const gridEl = document.getElementById('minglelimCalGrid');
+  const summaryBarEl = document.getElementById('minglelimCalSummaryBar');
   if (!titleEl || !gridEl) return;
 
   titleEl.innerText = `${minglelimCalYear}년 ${minglelimCalMonth + 1}월`;
 
+  const yPrefix = `${minglelimCalYear}-`;
+  const mPrefix = `${minglelimCalYear}-${String(minglelimCalMonth + 1).padStart(2, '0')}`;
+  let monthSeedCnt = 0;
+  let monthThreadCnt = 0;
+  let yearSeedCnt = 0;
+
   const countMap = {};
   minglelimPosts.forEach(p => {
     if (p.type === 'avatar_log') return;
-    if (p.date) countMap[p.date] = (countMap[p.date] || 0) + 1;
+    if (p.date) {
+      countMap[p.date] = (countMap[p.date] || 0) + 1;
+      if (p.date.startsWith(yPrefix)) yearSeedCnt += 1;
+      if (p.date.startsWith(mPrefix)) {
+        monthSeedCnt += 1;
+        monthThreadCnt += Array.isArray(p.threads) ? p.threads.length : 0;
+      }
+    }
     if (minglelimSettings.calCountMode === 'with_threads' && Array.isArray(p.threads)) {
       p.threads.forEach(th => {
         const thDate = th.date || p.date;
@@ -14589,6 +14830,13 @@ function renderMinglelimCalendar() {
       });
     }
   });
+
+  if (summaryBarEl) {
+    summaryBarEl.innerHTML = `
+      <span>🌱 ${minglelimCalMonth + 1}월 씨앗 <b class="text-emerald-800 font-mono">${monthSeedCnt}개</b> · 곁가지 <b class="text-teal-700 font-mono">${monthThreadCnt}개</b></span>
+      <span class="font-bold text-stone-600">🗓️ ${minglelimCalYear}년 누적 <b class="text-emerald-800 font-mono">${yearSeedCnt}개</b> ▸</span>
+    `;
+  }
 
   const firstDay = new Date(minglelimCalYear, minglelimCalMonth, 1).getDay();
   const lastDate = new Date(minglelimCalYear, minglelimCalMonth + 1, 0).getDate();
@@ -14681,13 +14929,145 @@ function deleteMinglelimPost(postId, silent = false) {
   }
 }
 
+// ✏️ 씨앗 & 곁가지 전용 커스텀 수정 모달 (브라우저 prompt 완전 제거)
 function openMinglelimEditPost(postId) {
   const post = minglelimPosts.find(p => p.id === postId);
   if (!post) return;
-  const newText = prompt('씨앗 내용을 수정해주세요:', post.text);
-  if (newText === null || !newText.trim()) return;
-  if (db) {
-    db.collection('minglelim_posts').doc(postId).update({ text: newText.trim() }).catch(console.error);
+  minglelimEditTarget = {
+    kind: 'post',
+    postId,
+    topic: post.topic || ''
+  };
+  openMinglelimEditModalUI({
+    title: '🌱 씨앗 수정하기',
+    subInfo: `${(post.date || '').replace(/-/g, '.')} ${post.time || ''}`,
+    text: post.text || '',
+    showTopics: true
+  });
+}
+
+function editMinglelimThread(postId, threadIdx) {
+  const post = minglelimPosts.find(p => p.id === postId);
+  if (!post || !Array.isArray(post.threads) || !post.threads[threadIdx]) return;
+  const th = post.threads[threadIdx];
+  minglelimEditTarget = {
+    kind: 'thread',
+    postId,
+    threadIdx,
+    topic: ''
+  };
+  openMinglelimEditModalUI({
+    title: '🌿 곁가지 수정하기',
+    subInfo: `${(th.date || '').replace(/-/g, '.')} ${th.time || ''}`,
+    text: th.text || '',
+    showTopics: false
+  });
+}
+
+function openMinglelimEditModalUI({ title, subInfo, text, showTopics }) {
+  let modal = document.getElementById('modalMinglelimEdit');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'modalMinglelimEdit';
+    document.body.appendChild(modal);
+  }
+
+  modal.className = 'fixed inset-0 z-[105] bg-black/45 backdrop-blur-xs flex items-center justify-center p-4';
+  modal.innerHTML = `
+    <div class="bg-white rounded-2xl w-full max-w-sm p-4 shadow-2xl border border-emerald-200/90 space-y-3">
+      <div class="flex items-center justify-between border-b border-stone-100 pb-2.5">
+        <div>
+          <h4 class="text-xs font-bold text-stone-800">${title}</h4>
+          <p class="text-[10px] text-stone-400 font-mono">${subInfo}</p>
+        </div>
+        <button type="button" onclick="closeMinglelimEditModal()" class="bg-stone-100 hover:bg-rose-100 hover:text-rose-500 text-stone-500 px-2 py-1 rounded-lg text-xs font-bold transition">✕</button>
+      </div>
+
+      ${showTopics ? `
+        <div class="space-y-1.5">
+          <div class="text-[10px] font-bold text-stone-500">🏷️ 주제 분류</div>
+          <div id="minglelimEditTopicsBox" class="flex items-center gap-1 flex-wrap"></div>
+        </div>
+      ` : ''}
+
+      <div class="space-y-1">
+        <div class="text-[10px] font-bold text-stone-500">✍️ 내용</div>
+        <textarea id="minglelimEditTextarea" rows="4" oninput="autoResizeMinglelimTextarea(this)" class="w-full bg-stone-50 border border-stone-200 rounded-xl p-2.5 text-xs text-stone-800 leading-relaxed resize-none focus:outline-none focus:border-emerald-400 max-h-56 overflow-y-auto"></textarea>
+      </div>
+
+      <div class="flex gap-2 pt-1">
+        <button type="button" onclick="closeMinglelimEditModal()" class="flex-1 py-2 bg-stone-100 hover:bg-stone-200 text-stone-600 rounded-xl text-xs font-bold transition">취소</button>
+        <button type="button" onclick="saveMinglelimEditModal()" class="flex-1 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm transition">💾 수정 저장</button>
+      </div>
+    </div>
+  `;
+
+  modal.classList.remove('hidden');
+
+  if (showTopics) renderMinglelimEditTopics();
+  const ta = document.getElementById('minglelimEditTextarea');
+  if (ta) {
+    ta.value = text;
+    setTimeout(() => {
+      autoResizeMinglelimTextarea(ta);
+      ta.focus();
+    }, 20);
+  }
+}
+
+function renderMinglelimEditTopics() {
+  const box = document.getElementById('minglelimEditTopicsBox');
+  if (!box || !minglelimEditTarget) return;
+  const topics = minglelimSettings.topics || DEFAULT_MINGLELIM_TOPICS;
+  const curTopic = minglelimEditTarget.topic || '';
+
+  const noneBtn = `<button type="button" onclick="selectMinglelimEditTopic('')" class="px-2 py-0.5 rounded-full text-[10px] font-bold border transition ${!curTopic ? 'bg-stone-700 text-white border-stone-700' : 'bg-stone-50 text-stone-500 border-stone-200'}">분류 없음</button>`;
+  const topicBtns = topics.map(t => {
+    const active = curTopic === t;
+    return `<button type="button" onclick="selectMinglelimEditTopic('${t.replace(/'/g, "\\'")}')" class="px-2 py-0.5 rounded-full text-[10px] font-bold border transition ${active ? 'bg-emerald-100 text-emerald-900 border-emerald-300' : 'bg-stone-50 text-stone-500 border-stone-200 hover:bg-stone-100'}">${escapeMinglelimHtml(t)}</button>`;
+  }).join('');
+
+  box.innerHTML = noneBtn + topicBtns;
+}
+
+function selectMinglelimEditTopic(topic) {
+  if (!minglelimEditTarget) return;
+  minglelimEditTarget.topic = topic;
+  renderMinglelimEditTopics();
+}
+
+function closeMinglelimEditModal() {
+  document.getElementById('modalMinglelimEdit')?.classList.add('hidden');
+  minglelimEditTarget = null;
+}
+
+function saveMinglelimEditModal() {
+  if (!minglelimEditTarget || !db) return;
+  const ta = document.getElementById('minglelimEditTextarea');
+  const nextText = ta ? ta.value.trim() : '';
+  if (!nextText) {
+    alert('내용을 입력해주세요!');
+    ta?.focus();
+    return;
+  }
+
+  if (minglelimEditTarget.kind === 'post') {
+    const { postId, topic } = minglelimEditTarget;
+    closeMinglelimEditModal();
+    db.collection('minglelim_posts').doc(postId).update({
+      text: nextText,
+      topic: topic || ''
+    }).catch(console.error);
+    showMinglelimToast('🌱 씨앗이 수정되었어요!');
+  } else if (minglelimEditTarget.kind === 'thread') {
+    const { postId, threadIdx } = minglelimEditTarget;
+    const post = minglelimPosts.find(p => p.id === postId);
+    closeMinglelimEditModal();
+    if (!post || !Array.isArray(post.threads) || !post.threads[threadIdx]) return;
+    const threads = [...post.threads];
+    threads[threadIdx] = { ...threads[threadIdx], text: nextText };
+    db.collection('minglelim_posts').doc(postId).update({ threads }).catch(console.error);
+    showMinglelimToast('🌿 곁가지가 수정되었어요!');
   }
 }
 
@@ -14719,19 +15099,6 @@ function addMinglelimThread(postId) {
   });
 
   db.collection('minglelim_posts').doc(postId).update({ threads }).catch(console.error);
-}
-
-function editMinglelimThread(postId, threadIdx) {
-  const post = minglelimPosts.find(p => p.id === postId);
-  if (!post || !Array.isArray(post.threads) || !post.threads[threadIdx]) return;
-  const newText = prompt('곁가지 내용을 수정해주세요:', post.threads[threadIdx].text);
-  if (newText === null || !newText.trim()) return;
-
-  const threads = [...post.threads];
-  threads[threadIdx] = { ...threads[threadIdx], text: newText.trim() };
-  if (db) {
-    db.collection('minglelim_posts').doc(postId).update({ threads }).catch(console.error);
-  }
 }
 
 function deleteMinglelimThread(postId, threadIdx) {
