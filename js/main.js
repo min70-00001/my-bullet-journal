@@ -15600,7 +15600,7 @@ window.addEventListener('DOMContentLoaded', () => {
 });
 
 // =========================================================================
-// 📅 월간 달력(일정 탭) 고도화: 3단 고정 슬롯 · 보기 모드 전환 · 날씨/무드 실시간 연동
+// 📅 월간 달력(일정 탭) 고도화: 3단 고정 슬롯 · 보기 모드 · OOTD 상세 · 날씨/무드 모달
 // =========================================================================
 let mingleCalViewMode = 'default'; // 'default' | 'weather_mood' | 'ootd'
 let mingleCalSelectedDateKey = null;
@@ -15614,7 +15614,6 @@ function extractCalEmoji(rawVal, kind = 'weather') {
   const s = String(rawVal || '').trim();
   if (!s) return '';
 
-  // 이미 이모지가 포함된 값이면 첫 이모지 추출 (예: "☀️ 맑음" -> "☀️")
   const emojiMatch = s.match(/(\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*)/u);
   if (emojiMatch && emojiMatch[1]) return emojiMatch[1];
 
@@ -15638,6 +15637,44 @@ function extractCalEmoji(rawVal, kind = 'weather') {
     if (lower.includes('불안') || lower.includes('걱정') || lower.includes('anxious')) return '😰';
     return '😊';
   }
+}
+
+function extractCalOotdDetails(dayDoc) {
+  if (!dayDoc) return { color: '', items: [], memo: '' };
+  const ootd = dayDoc.ootd || {};
+  const color = ootd.color || dayDoc.ootdColor || '';
+  const items = [];
+
+  if (Array.isArray(dayDoc.ootdSelected)) {
+    dayDoc.ootdSelected.forEach(entry => {
+      if (!entry) return;
+      if (typeof entry === 'string') {
+        if (entry.trim()) items.push(entry.trim());
+      } else if (typeof entry === 'object') {
+        const label = entry.name || entry.label || entry.text || entry.title || '';
+        if (label && String(label).trim()) items.push(String(label).trim());
+      }
+    });
+  } else if (dayDoc.ootdSelected && typeof dayDoc.ootdSelected === 'object') {
+    Object.values(dayDoc.ootdSelected).forEach(val => {
+      if (typeof val === 'string' && val.trim()) {
+        items.push(val.trim());
+      } else if (Array.isArray(val)) {
+        val.forEach(v => {
+          if (typeof v === 'string' && v.trim()) items.push(v.trim());
+          else if (v && (v.name || v.text)) items.push(String(v.name || v.text).trim());
+        });
+      }
+    });
+  }
+
+  if (ootd.text && String(ootd.text).trim()) {
+    const t = String(ootd.text).trim();
+    if (!items.includes(t)) items.push(t);
+  }
+
+  const memo = ootd.memo ? String(ootd.memo).trim() : '';
+  return { color, items, memo };
 }
 
 function subscribeMingleCalMonth(ym) {
@@ -15725,7 +15762,6 @@ function extractLegacyCalendarCellItems(cell, dayNum) {
     if (node.nodeType === Node.TEXT_NODE) {
       const txt = node.textContent.trim();
       if (txt && !ignoreSet.has(txt)) {
-        // 공백으로 붙어있는 이모지 분리 (예: "📖 🌿" -> "📖")
         txt.split(/\s+/).forEach(part => {
           const clean = part.trim();
           if (clean && !ignoreSet.has(clean)) rawTokens.push(clean);
@@ -15734,14 +15770,12 @@ function extractLegacyCalendarCellItems(cell, dayNum) {
       return;
     }
     if (node.nodeType === Node.ELEMENT_NODE) {
-      // 배경 점(OOTD 컬러 원형 div/span) 제외
       if (!node.textContent.trim()) return;
       node.childNodes.forEach(walk);
     }
   };
   walk(cell);
 
-  // 중복 제거 (예: 📖 두 번 나오는 현상 방지)
   const deduped = [];
   rawTokens.forEach(item => {
     if (!deduped.includes(item)) deduped.push(item);
@@ -15771,7 +15805,6 @@ function enhanceMingleCalendarUI() {
   if (!found) return;
   const { card, grid } = found;
 
-  // 현재 표시 중인 연·월 파싱
   const ymMatch = (card.textContent || '').match(/(\d{4})\s*년\s*(\d{1,2})\s*월/);
   if (!ymMatch) return;
   const year = parseInt(ymMatch[1], 10);
@@ -15780,7 +15813,6 @@ function enhanceMingleCalendarUI() {
 
   subscribeMingleCalMonth(ymStr);
 
-  // 현재 열려 있는 '오늘' 탭 데이터도 최신 상태로 병합
   if (typeof currentDate === 'string' && currentDate.startsWith(ymStr) && window.currentDayData) {
     window.mingleCalDaysCache[currentDate] = {
       ...(window.mingleCalDaysCache[currentDate] || {}),
@@ -15788,7 +15820,6 @@ function enhanceMingleCalendarUI() {
     };
   }
 
-  // 1. 상단 컨트롤 바 (보기 모드 전환 칩 + 오늘 복귀 + 검색) 주입
   let toolbar = document.getElementById('mingleCalEnhancedToolbar');
   if (!toolbar) {
     toolbar = document.createElement('div');
@@ -15810,12 +15841,12 @@ function enhanceMingleCalendarUI() {
       </div>
       <div class="flex items-center gap-1 shrink-0">
         <button type="button" onclick="jumpMingleCalendarToToday()" class="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-[10px] font-bold transition">오늘</button>
-        <button type="button" onclick="toggleMingleCalSearch()" class="px-2 py-1 rounded-lg ${mingleCalSearchOpen ? 'bg-stone-800 text-white' : 'bg-stone-100 text-stone-600 hover:bg-stone-200'} text-[10px] font-bold transition" title="일정·메모 검색">🔍</button>
+        <button type="button" onclick="toggleMingleCalSearch()" class="px-2 py-1 rounded-lg ${mingleCalSearchOpen ? 'bg-stone-800 text-white' : 'bg-stone-100 text-stone-600 hover:bg-stone-200'} text-[10px] font-bold transition" title="일정·코디·메모 검색">🔍</button>
       </div>
     </div>
     ${mingleCalSearchOpen ? `
       <div>
-        <input type="text" id="mingleCalSearchInput" value="${String(mingleCalSearchQuery).replace(/"/g, '&quot;')}" oninput="onMingleCalSearchInput(this.value)" placeholder="🔍 이번 달 일정, 코디, 메모 검색..." class="w-full bg-stone-50 border border-stone-200 rounded-xl px-3 py-1.5 text-[11px] text-stone-700 focus:outline-none focus:border-amber-400">
+        <input type="text" id="mingleCalSearchInput" value="${String(mingleCalSearchQuery).replace(/"/g, '&quot;')}" oninput="onMingleCalSearchInput(this.value)" placeholder="🔍 이번 달 일정, OOTD 코디, 메모 검색..." class="w-full bg-stone-50 border border-stone-200 rounded-xl px-3 py-1.5 text-[11px] text-stone-700 focus:outline-none focus:border-amber-400">
       </div>
     ` : ''}
   `;
@@ -15828,7 +15859,6 @@ function enhanceMingleCalendarUI() {
 
   const q = mingleCalSearchQuery.trim().toLowerCase();
 
-  // 2. 각 날짜 셀 3단 고정 슬롯 렌더링
   Array.from(grid.children).forEach((cell, idx) => {
     const firstNumMatch = (cell.textContent || '').trim().match(/^(\d{1,2})\b/);
     if (!firstNumMatch) return;
@@ -15841,14 +15871,19 @@ function enhanceMingleCalendarUI() {
 
     const weatherEmoji = extractCalEmoji(dayDoc.weather, 'weather');
     const moodEmoji = extractCalEmoji(dayDoc.mood, 'mood');
-    const ootdColor = (dayDoc.ootd && dayDoc.ootd.color) ? dayDoc.ootd.color : (dayDoc.ootdColor || '');
-    const ootdText = (dayDoc.ootd && (dayDoc.ootd.text || dayDoc.ootd.memo)) ? String(dayDoc.ootd.text || dayDoc.ootd.memo).trim() : '';
+    const ootdInfo = extractCalOotdDetails(dayDoc);
     const memoText = String(dayDoc.memo || '').trim();
 
-    // 검색어 하이라이트 매칭 여부
     let isSearchMatched = false;
     if (q) {
-      const hay = [legacyItems.join(' '), ootdText, memoText, dayDoc.weather || '', dayDoc.mood || ''].join(' ').toLowerCase();
+      const hay = [
+        legacyItems.join(' '),
+        ootdInfo.items.join(' '),
+        ootdInfo.memo,
+        memoText,
+        dayDoc.weather || '',
+        dayDoc.mood || ''
+      ].join(' ').toLowerCase();
       isSearchMatched = hay.includes(q);
     }
 
@@ -15866,7 +15901,6 @@ function enhanceMingleCalendarUI() {
         : 'bg-stone-50/50 hover:bg-stone-100/70 border-stone-100'
     } ${q && !isSearchMatched ? 'opacity-30' : ''}`;
 
-    // 셀 클릭 시 선택 날짜 갱신 및 하단 미니 브리핑 표시
     cell.onclick = (e) => {
       e.stopPropagation();
       if (mingleCalSelectedDateKey === dateKey && e.detail === 2) {
@@ -15890,21 +15924,22 @@ function enhanceMingleCalendarUI() {
         <div class="ml-cal-slot h-2"></div>
       `;
     } else if (mingleCalViewMode === 'ootd') {
-      const shortOotd = ootdText.length > 3 ? ootdText.slice(0, 3) : ootdText;
+      const firstOutfit = ootdInfo.items[0] || ootdInfo.memo || '';
+      const shortOotd = firstOutfit.length > 4 ? firstOutfit.slice(0, 4) : firstOutfit;
       cell.innerHTML = `
         <div class="ml-cal-slot flex items-center justify-between w-full leading-none">
           <span class="text-[10px] ${dayColorClass}">${dayNum}</span>
+          ${ootdInfo.items.length > 1 ? `<span class="text-[8px] font-mono text-stone-400">+${ootdInfo.items.length - 1}</span>` : ''}
         </div>
         <div class="ml-cal-slot flex-1 flex flex-col items-center justify-center gap-0.5 overflow-hidden">
-          ${ootdColor
-            ? `<span class="w-4 h-4 rounded-full border border-black/15 shadow-2xs shrink-0" style="background-color:${ootdColor};"></span>`
+          ${ootdInfo.color
+            ? `<span class="w-4 h-4 rounded-full border border-black/15 shadow-2xs shrink-0" style="background-color:${ootdInfo.color};"></span>`
             : `<span class="text-[10px] text-stone-200">·</span>`}
           ${shortOotd ? `<span class="text-[8px] text-stone-600 font-medium truncate max-w-full leading-none">${shortOotd}</span>` : ''}
         </div>
-        <div class="ml-cal-slot h-2"></div>
+        <div class="ml-cal-slot h-1.5"></div>
       `;
     } else {
-      // 📅 기본 3단 고정 슬롯
       const visibleItems = legacyItems.slice(0, 2);
       const extraCount = legacyItems.length - visibleItems.length;
 
@@ -15916,18 +15951,15 @@ function enhanceMingleCalendarUI() {
       }).join('') + (extraCount > 0 ? `<span class="text-[8px] font-mono font-bold text-stone-400 leading-none">+${extraCount}</span>` : '');
 
       cell.innerHTML = `
-        <!-- 1단: 날짜 + OOTD 점 -->
         <div class="ml-cal-slot flex items-center justify-between w-full leading-none">
           <span class="text-[10px] ${dayColorClass}">${dayNum}</span>
-          ${ootdColor
-            ? `<span class="w-2 h-2 rounded-full border border-black/15 shrink-0" style="background-color:${ootdColor};"></span>`
+          ${ootdInfo.color
+            ? `<span class="w-2 h-2 rounded-full border border-black/15 shrink-0" style="background-color:${ootdInfo.color};"></span>`
             : `<span class="w-2 h-2"></span>`}
         </div>
-        <!-- 2단: 대표 일정/기록 슬롯 (최대 2개 고정) -->
         <div class="ml-cal-slot h-5 flex items-center justify-center gap-0.5 overflow-hidden w-full">
           ${midHtml}
         </div>
-        <!-- 3단: 날씨 + 무드 전용 슬롯 -->
         <div class="ml-cal-slot h-3.5 flex items-center justify-center gap-1 text-[10px] leading-none w-full">
           ${weatherEmoji ? `<span>${weatherEmoji}</span>` : ''}
           ${moodEmoji ? `<span>${moodEmoji}</span>` : ''}
@@ -15936,7 +15968,6 @@ function enhanceMingleCalendarUI() {
     }
   });
 
-  // 3. 달력 바로 아래 '선택한 날 미니 브리핑 카드' 렌더링
   renderMingleCalSelectedBriefing(card, grid);
 }
 
@@ -15961,11 +15992,9 @@ function renderMingleCalSelectedBriefing(card, grid) {
   const dayDoc = window.mingleCalDaysCache[mingleCalSelectedDateKey] || {};
   const weatherEmoji = extractCalEmoji(dayDoc.weather, 'weather');
   const moodEmoji = extractCalEmoji(dayDoc.mood, 'mood');
-  const ootdColor = (dayDoc.ootd && dayDoc.ootd.color) ? dayDoc.ootd.color : (dayDoc.ootdColor || '');
-  const ootdText = (dayDoc.ootd && (dayDoc.ootd.text || dayDoc.ootd.memo)) ? String(dayDoc.ootd.text || dayDoc.ootd.memo).trim() : '';
+  const ootdInfo = extractCalOotdDetails(dayDoc);
   const memoText = String(dayDoc.memo || '').trim();
 
-  // 해당 셀에서 추출한 일정 아이템 가져오기
   let cellItems = [];
   Array.from(grid.children).forEach(c => {
     const m = (c.textContent || '').trim().match(/^(\d{1,2})\b/);
@@ -15976,31 +16005,317 @@ function renderMingleCalSelectedBriefing(card, grid) {
 
   const badgesHtml = [
     weatherEmoji ? `<span class="bg-sky-50 text-sky-800 border border-sky-200/80 px-1.5 py-0.5 rounded-md text-[10px] font-bold">${weatherEmoji} ${dayDoc.weather || ''}</span>` : '',
-    moodEmoji ? `<span class="bg-amber-50 text-amber-800 border border-amber-200/80 px-1.5 py-0.5 rounded-md text-[10px] font-bold">${moodEmoji} ${dayDoc.mood || ''}</span>` : '',
-    ootdColor ? `<span class="inline-flex items-center gap-1 bg-stone-100 text-stone-700 px-1.5 py-0.5 rounded-md text-[10px] font-bold"><span class="w-2.5 h-2.5 rounded-full border border-black/15" style="background-color:${ootdColor};"></span>${ootdText || 'OOTD'}</span>` : ''
+    moodEmoji ? `<span class="bg-amber-50 text-amber-800 border border-amber-200/80 px-1.5 py-0.5 rounded-md text-[10px] font-bold">${moodEmoji} ${dayDoc.mood || ''}</span>` : ''
   ].filter(Boolean).join('');
 
-  box.className = 'mt-3 pt-3 border-t border-stone-100 flex items-center justify-between gap-2 text-xs';
-  box.innerHTML = `
-    <div class="min-w-0 flex-1 space-y-1">
+  // 👗 OOTD 착장 상세 영역
+  const hasOotd = !!(ootdInfo.color || ootdInfo.items.length > 0 || ootdInfo.memo);
+  const ootdSectionHtml = hasOotd ? `
+    <div class="bg-stone-50 border border-stone-200/80 rounded-xl p-2 space-y-1">
       <div class="flex items-center gap-1.5 flex-wrap">
-        <span class="font-bold text-stone-800 text-[11px]">📌 ${dateLabel}</span>
-        ${badgesHtml || '<span class="text-[10px] text-stone-400">기록된 날씨·무드 없음</span>'}
+        <span class="text-[10px] font-bold text-stone-700">👗 OOTD</span>
+        ${ootdInfo.color ? `<span class="w-3 h-3 rounded-full border border-black/15 shrink-0" style="background-color:${ootdInfo.color};"></span>` : ''}
+        ${ootdInfo.items.length > 0
+          ? ootdInfo.items.map(it => `<span class="bg-white border border-stone-200 text-stone-700 px-1.5 py-0.2 rounded-md text-[10px] font-medium">${it}</span>`).join('')
+          : '<span class="text-[10px] text-stone-400">컬러만 기록됨</span>'}
       </div>
-      ${(cellItems.length > 0 || memoText) ? `
-        <p class="text-[11px] text-stone-600 truncate">
-          ${cellItems.length > 0 ? `<span class="font-bold text-stone-700 mr-1.5">[${cellItems.join(' · ')}]</span>` : ''}
-          ${memoText ? `<span>${memoText}</span>` : ''}
-        </p>
-      ` : ''}
+      ${ootdInfo.memo ? `<p class="text-[10px] text-stone-500 pl-0.5">💬 ${ootdInfo.memo}</p>` : ''}
     </div>
-    <button type="button" onclick="openDayFromCalendarBriefing('${mingleCalSelectedDateKey}')" class="px-2.5 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300/80 text-[10px] font-bold shrink-0 transition">
-      📝 오늘 열기 ▸
-    </button>
+  ` : (mingleCalViewMode === 'ootd'
+    ? `<div class="bg-stone-50 border border-stone-200/70 rounded-xl px-2.5 py-1.5 text-[10px] text-stone-400">👗 이 날 기록된 OOTD 착장이 없어요</div>`
+    : '');
+
+  box.className = 'mt-3 pt-3 border-t border-stone-100 space-y-2 text-xs';
+  box.innerHTML = `
+    <div class="flex items-center justify-between gap-2">
+      <div class="flex items-center gap-1.5 flex-wrap min-w-0">
+        <span class="font-bold text-stone-800 text-[11px]">📌 ${dateLabel}</span>
+        ${badgesHtml || '<span class="text-[10px] text-stone-400">날씨·무드 미기록</span>'}
+      </div>
+      <button type="button" onclick="openDayFromCalendarBriefing('${mingleCalSelectedDateKey}')" class="px-2.5 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300/80 text-[10px] font-bold shrink-0 transition">
+        📝 오늘 열기 ▸
+      </button>
+    </div>
+    ${ootdSectionHtml}
+    ${(cellItems.length > 0 || memoText) ? `
+      <p class="text-[11px] text-stone-600 truncate">
+        ${cellItems.length > 0 ? `<span class="font-bold text-stone-700 mr-1.5">[${cellItems.join(' · ')}]</span>` : ''}
+        ${memoText ? `<span>${memoText}</span>` : ''}
+      </p>
+    ` : ''}
   `;
 }
 
-// 날씨·무드 셀렉트 박스 변경 시 즉시 Firebase 및 달력 캐시에 실시간 반영
+// =========================================================================
+// 🌤️ 오늘 페이지: 날씨 · 무드 전용 선택 및 추가/삭제 설정 모달 (100% Firebase)
+// =========================================================================
+const DEFAULT_WEATHER_PRESETS = ['☀️ 맑음', '🌤️ 구름조금', '☁️ 흐림', '🌧️ 비', '❄️ 눈', '🌬️ 바람', '⛈️ 천둥번개', '🌫️ 미세먼지'];
+const DEFAULT_MOOD_PRESETS = ['😄 행복', '😊 좋음', '🥰 설렘', '🙂 평온', '😴 피곤', '😢 우울', '😤 짜증', '😰 불안'];
+
+let customWeatherOptions = [...DEFAULT_WEATHER_PRESETS];
+let customMoodOptions = [...DEFAULT_MOOD_PRESETS];
+let wmModalKind = 'weather'; // 'weather' | 'mood'
+let wmModalManageOpen = false;
+let wmPresetsSubscribed = false;
+
+function subscribeWeatherMoodPresets() {
+  if (!db || wmPresetsSubscribed) return;
+  wmPresetsSubscribed = true;
+
+  db.collection('app_settings').doc('weather_mood')
+    .onSnapshot(doc => {
+      if (doc.exists) {
+        const d = doc.data() || {};
+        if (Array.isArray(d.weatherList) && d.weatherList.length > 0) customWeatherOptions = d.weatherList;
+        if (Array.isArray(d.moodList) && d.moodList.length > 0) customMoodOptions = d.moodList;
+      }
+      syncWeatherMoodSelectOptions();
+      renderWeatherMoodModalBody();
+    }, err => console.error('날씨·무드 설정 구독 오류:', err));
+}
+
+function saveWeatherMoodPresetsToFirebase() {
+  syncWeatherMoodSelectOptions();
+  renderWeatherMoodModalBody();
+  if (db) {
+    db.collection('app_settings').doc('weather_mood').set({
+      weatherList: customWeatherOptions,
+      moodList: customMoodOptions
+    }, { merge: true }).catch(console.error);
+  }
+}
+
+function syncWeatherMoodSelectOptions() {
+  const wSel = document.getElementById('todayWeatherSelect');
+  const mSel = document.getElementById('todayMoodSelect');
+
+  if (wSel) {
+    const curW = wSel.value || (window.currentDayData && window.currentDayData.weather) || '';
+    const mergedW = curW && !customWeatherOptions.includes(curW) ? [curW, ...customWeatherOptions] : customWeatherOptions;
+    wSel.innerHTML = `<option value="">날씨 선택 ▼</option>` + mergedW.map(opt => `<option value="${opt}">${opt}</option>`).join('');
+    wSel.value = curW;
+  }
+
+  if (mSel) {
+    const curM = mSel.value || (window.currentDayData && window.currentDayData.mood) || '';
+    const mergedM = curM && !customMoodOptions.includes(curM) ? [curM, ...customMoodOptions] : customMoodOptions;
+    mSel.innerHTML = `<option value="">기분 선택 ▼</option>` + mergedM.map(opt => `<option value="${opt}">${opt}</option>`).join('');
+    mSel.value = curM;
+  }
+
+  refreshWeatherMoodTriggerButtons();
+}
+
+function refreshWeatherMoodTriggerButtons() {
+  const wSel = document.getElementById('todayWeatherSelect');
+  const mSel = document.getElementById('todayMoodSelect');
+  const wBtn = document.getElementById('todayWeatherCustomBtn');
+  const mBtn = document.getElementById('todayMoodCustomBtn');
+
+  if (wSel && wBtn) {
+    wBtn.innerText = wSel.value ? `${wSel.value} ▼` : '날씨 선택 ▼';
+  }
+  if (mSel && mBtn) {
+    mBtn.innerText = mSel.value ? `${mSel.value} ▼` : '기분 선택 ▼';
+  }
+}
+
+function initCustomWeatherMoodPickers() {
+  subscribeWeatherMoodPresets();
+
+  const wSel = document.getElementById('todayWeatherSelect');
+  const mSel = document.getElementById('todayMoodSelect');
+
+  if (wSel && !document.getElementById('todayWeatherCustomBtn')) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'todayWeatherCustomBtn';
+    btn.className = wSel.className.replace(/\bhidden\b/g, '') + ' cursor-pointer';
+    btn.onclick = () => openWeatherMoodModal('weather');
+    wSel.classList.add('hidden');
+    wSel.parentElement.insertBefore(btn, wSel);
+  }
+
+  if (mSel && !document.getElementById('todayMoodCustomBtn')) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'todayMoodCustomBtn';
+    btn.className = mSel.className.replace(/\bhidden\b/g, '') + ' cursor-pointer';
+    btn.onclick = () => openWeatherMoodModal('mood');
+    mSel.classList.add('hidden');
+    mSel.parentElement.insertBefore(btn, mSel);
+  }
+
+  syncWeatherMoodSelectOptions();
+}
+
+function openWeatherMoodModal(kind = 'weather') {
+  wmModalKind = kind;
+  wmModalManageOpen = false;
+
+  let modal = document.getElementById('modalWeatherMoodPicker');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'modalWeatherMoodPicker';
+    document.body.appendChild(modal);
+  }
+
+  modal.className = 'fixed inset-0 z-[95] bg-black/45 backdrop-blur-xs flex items-center justify-center p-4';
+  modal.innerHTML = `
+    <div class="bg-white rounded-2xl w-full max-w-sm p-4 shadow-2xl border border-amber-200/90 space-y-3 max-h-[85vh] flex flex-col overflow-hidden">
+      <div class="flex items-center justify-between border-b border-stone-100 pb-2.5 shrink-0">
+        <h4 id="wmModalTitle" class="text-xs font-bold text-stone-800"></h4>
+        <div class="flex items-center gap-1.5">
+          <button type="button" id="wmModalManageToggleBtn" onclick="toggleWeatherMoodManageMode()" class="bg-stone-100 hover:bg-stone-200 text-stone-600 px-2.5 py-1 rounded-lg text-[10px] font-bold transition">⚙️ 목록 설정</button>
+          <button type="button" onclick="closeWeatherMoodModal()" class="bg-stone-100 hover:bg-rose-100 hover:text-rose-500 text-stone-500 px-2 py-1 rounded-lg text-xs font-bold transition">✕</button>
+        </div>
+      </div>
+      <div id="wmModalBody" class="flex-1 overflow-y-auto no-scrollbar space-y-3 text-xs"></div>
+    </div>
+  `;
+
+  modal.classList.remove('hidden');
+  renderWeatherMoodModalBody();
+}
+
+function closeWeatherMoodModal() {
+  document.getElementById('modalWeatherMoodPicker')?.classList.add('hidden');
+}
+
+function toggleWeatherMoodManageMode() {
+  wmModalManageOpen = !wmModalManageOpen;
+  renderWeatherMoodModalBody();
+}
+
+function renderWeatherMoodModalBody() {
+  const titleEl = document.getElementById('wmModalTitle');
+  const toggleBtn = document.getElementById('wmModalManageToggleBtn');
+  const body = document.getElementById('wmModalBody');
+  if (!titleEl || !body) return;
+
+  const isWeather = wmModalKind === 'weather';
+  const list = isWeather ? customWeatherOptions : customMoodOptions;
+  const selEl = document.getElementById(isWeather ? 'todayWeatherSelect' : 'todayMoodSelect');
+  const currentVal = selEl ? selEl.value : '';
+
+  titleEl.innerText = isWeather ? '🌤️ 오늘의 날씨 선택' : '😊 오늘의 무드(기분) 선택';
+  if (toggleBtn) {
+    toggleBtn.innerText = wmModalManageOpen ? '✅ 선택으로 돌아가기' : '⚙️ 목록 설정';
+    toggleBtn.className = wmModalManageOpen
+      ? 'bg-amber-500 text-white px-2.5 py-1 rounded-lg text-[10px] font-bold transition'
+      : 'bg-stone-100 hover:bg-stone-200 text-stone-600 px-2.5 py-1 rounded-lg text-[10px] font-bold transition';
+  }
+
+  if (!wmModalManageOpen) {
+    body.innerHTML = `
+      <div class="grid grid-cols-2 gap-1.5">
+        ${list.map(item => {
+          const active = currentVal === item;
+          return `
+            <button type="button" onclick="selectWeatherMoodOption('${item.replace(/'/g, "\\'")}')" class="py-2.5 px-3 rounded-xl border text-left text-xs font-bold transition flex items-center justify-between ${
+              active
+                ? 'bg-amber-100 border-amber-400 text-amber-950 shadow-2xs'
+                : 'bg-stone-50 hover:bg-amber-50/60 border-stone-200/80 text-stone-700'
+            }">
+              <span class="truncate">${item}</span>
+              ${active ? '<span class="text-amber-600 text-[10px]">✔</span>' : ''}
+            </button>
+          `;
+        }).join('')}
+      </div>
+      <div class="pt-1 border-t border-stone-100 flex justify-between items-center">
+        <span class="text-[10px] text-stone-400">원하는 항목이 없다면 상단 [⚙️ 목록 설정]에서 추가!</span>
+        <button type="button" onclick="selectWeatherMoodOption('')" class="px-2.5 py-1 rounded-lg bg-stone-100 hover:bg-rose-50 text-stone-500 hover:text-rose-500 text-[10px] font-bold shrink-0 transition">✕ 선택 해제</button>
+      </div>
+    `;
+  } else {
+    body.innerHTML = `
+      <div class="bg-stone-50 p-3 rounded-xl border border-stone-200/80 space-y-2.5">
+        <div class="text-[11px] font-bold text-stone-700">${isWeather ? '➕ 새 날씨 항목 추가' : '➕ 새 무드 항목 추가'}</div>
+        <div class="flex gap-1.5">
+          <input type="text" id="newWmItemInput" placeholder="${isWeather ? '예: 🌫️ 미세먼지, 🥶 한파' : '예: 🧶 뜨개모드, 🥳 신남'}" class="flex-1 bg-white border border-stone-200 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:border-amber-400">
+          <button type="button" onclick="addWeatherMoodOption()" class="bg-amber-500 hover:bg-amber-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold shrink-0">추가</button>
+        </div>
+      </div>
+
+      <div class="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
+        ${list.map((item, idx) => `
+          <div class="flex items-center justify-between p-2 rounded-xl bg-white border border-stone-200/80 text-xs">
+            <span class="font-bold text-stone-700 truncate flex-1">${item}</span>
+            <div class="flex items-center gap-1 shrink-0">
+              <button type="button" onclick="moveWeatherMoodOption(${idx}, -1)" class="text-stone-400 hover:text-stone-700 px-1 text-[10px]">▲</button>
+              <button type="button" onclick="moveWeatherMoodOption(${idx}, 1)" class="text-stone-400 hover:text-stone-700 px-1 text-[10px]">▼</button>
+              <button type="button" onclick="deleteWeatherMoodOption(${idx})" class="text-stone-300 hover:text-rose-500 px-1.5 text-xs font-bold">✕</button>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+
+      <button type="button" onclick="resetWeatherMoodOptions()" class="w-full py-1.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-500 text-[10px] font-bold transition">
+        ↺ 기본 목록으로 초기화
+      </button>
+    `;
+  }
+}
+
+function selectWeatherMoodOption(val) {
+  const isWeather = wmModalKind === 'weather';
+  const selEl = document.getElementById(isWeather ? 'todayWeatherSelect' : 'todayMoodSelect');
+  if (selEl) {
+    selEl.value = val;
+    selEl.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  refreshWeatherMoodTriggerButtons();
+  closeWeatherMoodModal();
+}
+
+function addWeatherMoodOption() {
+  const inp = document.getElementById('newWmItemInput');
+  const val = inp ? inp.value.trim() : '';
+  if (!val) return;
+  const list = wmModalKind === 'weather' ? customWeatherOptions : customMoodOptions;
+  if (list.includes(val)) {
+    alert('이미 등록된 항목이에요!');
+    return;
+  }
+  inp.value = '';
+  if (wmModalKind === 'weather') customWeatherOptions = [...customWeatherOptions, val];
+  else customMoodOptions = [...customMoodOptions, val];
+  saveWeatherMoodPresetsToFirebase();
+}
+
+function moveWeatherMoodOption(idx, delta) {
+  const list = wmModalKind === 'weather' ? [...customWeatherOptions] : [...customMoodOptions];
+  const target = idx + delta;
+  if (target < 0 || target >= list.length) return;
+  const tmp = list[idx];
+  list[idx] = list[target];
+  list[target] = tmp;
+  if (wmModalKind === 'weather') customWeatherOptions = list;
+  else customMoodOptions = list;
+  saveWeatherMoodPresetsToFirebase();
+}
+
+function deleteWeatherMoodOption(idx) {
+  const list = wmModalKind === 'weather' ? [...customWeatherOptions] : [...customMoodOptions];
+  if (list.length <= 1) {
+    alert('최소 1개 이상의 항목은 남겨두어야 해요!');
+    return;
+  }
+  list.splice(idx, 1);
+  if (wmModalKind === 'weather') customWeatherOptions = list;
+  else customMoodOptions = list;
+  saveWeatherMoodPresetsToFirebase();
+}
+
+function resetWeatherMoodOptions() {
+  if (!confirm('기본 날씨·무드 목록으로 되돌릴까요?')) return;
+  if (wmModalKind === 'weather') customWeatherOptions = [...DEFAULT_WEATHER_PRESETS];
+  else customMoodOptions = [...DEFAULT_MOOD_PRESETS];
+  saveWeatherMoodPresetsToFirebase();
+}
+
+// 날씨·무드 값 변경 시 즉시 Firebase 및 달력 캐시에 실시간 반영
 document.addEventListener('change', (e) => {
   const target = e.target;
   if (!target || (target.id !== 'todayWeatherSelect' && target.id !== 'todayMoodSelect')) return;
@@ -16016,27 +16331,42 @@ document.addEventListener('change', (e) => {
     [field]: val
   };
 
+  refreshWeatherMoodTriggerButtons();
+
   if (db) {
     db.collection('days').doc(currentDate).set({ [field]: val }, { merge: true }).catch(console.error);
   }
   enhanceMingleCalendarUI();
 });
 
-// 기존 renderAccountBookCalendar 래핑하여 항상 3단 고정 슬롯 유지
-function hookMingleAccountBookCalendar() {
+// 기존 applyDayDataToUI 및 renderAccountBookCalendar 래핑
+function hookMingleCalendarAndWeatherMood() {
+  if (typeof window.applyDayDataToUI === 'function' && !window.applyDayDataToUI._wmWrapped) {
+    const origApply = window.applyDayDataToUI;
+    const wrappedApply = function (...args) {
+      const res = origApply.apply(this, args);
+      syncWeatherMoodSelectOptions();
+      return res;
+    };
+    wrappedApply._wmWrapped = true;
+    window.applyDayDataToUI = wrappedApply;
+  }
+
   if (typeof window.renderAccountBookCalendar === 'function' && !window.renderAccountBookCalendar._mlWrapped) {
     window.origRenderAccountBookCalendar = window.renderAccountBookCalendar;
-    const wrapped = function (...args) {
+    const wrappedCal = function (...args) {
       const res = window.origRenderAccountBookCalendar.apply(this, args);
       enhanceMingleCalendarUI();
       return res;
     };
-    wrapped._mlWrapped = true;
-    window.renderAccountBookCalendar = wrapped;
+    wrappedCal._mlWrapped = true;
+    window.renderAccountBookCalendar = wrappedCal;
   }
+
+  initCustomWeatherMoodPickers();
   enhanceMingleCalendarUI();
 }
 
 window.addEventListener('DOMContentLoaded', () => {
-  setTimeout(hookMingleAccountBookCalendar, 350);
+  setTimeout(hookMingleCalendarAndWeatherMood, 350);
 });
