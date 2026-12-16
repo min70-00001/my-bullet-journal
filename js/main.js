@@ -2404,9 +2404,9 @@ function deleteClothFromCloset(id) {
       renderHealthTracker();
     }
 
-    function applyDayDataToUI(data) {
+function applyDayDataToUI(data) {
       data = data || {};
-      window.currentDayData = data; // 이전 날짜 찌꺼기 강제 덮어쓰기 영구 박멸!
+      window.currentDayData = data;
       initTimetableGrid();
 
       const weatherEl = document.getElementById('todayWeatherSelect');
@@ -2415,108 +2415,100 @@ function deleteClothFromCloset(id) {
       const moodEl = document.getElementById('todayMoodSelect');
       if (moodEl) moodEl.value = data.mood || '';
 
-    if (data.ootd) {
+      const ootdData = data.ootd || {};
       const oldOotdInput = document.getElementById('ootdTextInput');
-      if (oldOotdInput) oldOotdInput.value = data.ootd.text || '';
-      
+      if (oldOotdInput) oldOotdInput.value = ootdData.text || '';
+
       const oColorInput = document.getElementById('ootdColorInput');
-      if (oColorInput) oColorInput.value = data.ootd.color || '#ecdcc9';
-      
+      if (oColorInput) oColorInput.value = ootdData.color || '#ecdcc9';
+
       const oColorBadge = document.getElementById('ootdColorBadge');
-      if (oColorBadge) oColorBadge.style.backgroundColor = data.ootd.color || '#ecdcc9';
+      if (oColorBadge) oColorBadge.style.backgroundColor = ootdData.color || '#ecdcc9';
 
       const oMemoInput = document.getElementById('ootdMemoInput');
-      if (oMemoInput) oMemoInput.value = data.ootd.memo || '';
-    }
-      // 👗 OOTD 선택 옷 데이터 복원 및 렌더링
-  if (data.ootdSelected) {
-    if (typeof currentOotdSelected !== 'undefined') {
-      currentOotdSelected = data.ootdSelected;
-    }
-    if (typeof renderOotdSelectedList === 'function') {
-      renderOotdSelectedList();
-    }
-  }
-  // 🎨 대표 컬러 즉시 동기화 반영
-  const remoteOotdColor = (data && data.ootd && data.ootd.color) ? data.ootd.color : ((data && data.ootdColor) ? data.ootdColor : null);
-  if (remoteOotdColor) {
-    if (!window.currentDayData) window.currentDayData = {};
-    if (!window.currentDayData.ootd) window.currentDayData.ootd = {};
-    window.currentDayData.ootd.color = remoteOotdColor;
-    const badge = document.getElementById('ootdColorBadge');
-    const input = document.getElementById('ootdColorInput');
-    if (badge) badge.style.backgroundColor = remoteOotdColor;
-    if (input) input.value = remoteOotdColor;
-  }
-  if (typeof renderOotd === 'function') renderOotd();
+      if (oMemoInput) oMemoInput.value = ootdData.memo || '';
 
-  // 💸 클라우드 지출 데이터 즉시 반영 및 렌더링
-  if (data && Array.isArray(data.expenses)) {
-    if (!window.currentDayData) window.currentDayData = {};
-    window.currentDayData.expenses = data.expenses;
-    const curD = (typeof currentDate !== 'undefined' && currentDate) ? currentDate : new Date().toISOString().split('T')[0];
-    try {
-      const k = 'mingle_day_' + curD;
-      let d = JSON.parse(localStorage.getItem(k) || '{}');
-      d.expenses = data.expenses;
-      localStorage.setItem(k, JSON.stringify(d));
-    } catch(e) {}
-  }
-  if (typeof renderExpenseWidget === 'function') renderExpenseWidget();
-  if (typeof renderTodayExpenses === 'function') renderTodayExpenses();
-  if (typeof renderAccountBookCalendar === 'function') renderAccountBookCalendar();
-
-      if (data.bgm) {
-        document.getElementById('bgmSearchInput').value = data.bgm.song || '';
-        document.getElementById('bgmInfoText').innerText = data.bgm.info || 'BGM을 검색해보세요';
-        if (data.bgm.cover) document.getElementById('bgmCoverImg').src = data.bgm.cover;
-      }
-
-      if (data.health) {
-        document.getElementById('sleepBedTime').value = data.health.sleepBed || '';
-        document.getElementById('sleepWakeTime').value = data.health.sleepWake || '';
-        document.getElementById('todayWeight').value = data.health.weight || '';
-
-        if (data.health.snacks) {
-          if (document.getElementById('snackTime_am')) document.getElementById('snackTime_am').value = data.health.snacks.amTime || '';
-          if (document.getElementById('snackMenu_am')) document.getElementById('snackMenu_am').value = data.health.snacks.amMenu || '';
-          if (document.getElementById('snackTime_pm')) document.getElementById('snackTime_pm').value = data.health.snacks.pmTime || '';
-          if (document.getElementById('snackMenu_pm')) document.getElementById('snackMenu_pm').value = data.health.snacks.pmMenu || '';
-          if (document.getElementById('snackTime_night')) document.getElementById('snackTime_night').value = data.health.snacks.nightTime || '';
-          if (document.getElementById('snackMenu_night')) document.getElementById('snackMenu_night').value = data.health.snacks.nightMenu || '';
+      if (data.ootdSelected) {
+        if (typeof currentOotdSelected !== 'undefined') {
+          currentOotdSelected = data.ootdSelected;
         }
-
-        if (data.health.meals) {
-          data.health.meals.forEach((m, idx) => {
-            const i = idx + 1;
-            document.getElementById(`mealTime_${i}`).value = m.time || '';
-            document.getElementById(`sugarPost_${i}`).value = m.sugarPost || '';
-            document.getElementById(`mealMenu_${i}`).value = m.menu || '';
-            if (document.getElementById(`mealVege_${i}`)) document.getElementById(`mealVege_${i}`).checked = !!m.vege;
-            if (document.getElementById(`mealAcv_${i}`)) document.getElementById(`mealAcv_${i}`).checked = !!m.acv;
-            if (document.getElementById(`mealWalk_${i}`)) document.getElementById(`mealWalk_${i}`).checked = !!m.walk;
-            document.getElementById(`mealCond_${i}`).value = m.cond || '';
-            if (i === 1) document.getElementById('sugarFast').value = m.sugarFast || '';
-          });
+        if (typeof renderOotdSelectedList === 'function') {
+          renderOotdSelectedList();
         }
       }
+
+      const remoteOotdColor = (data.ootd && data.ootd.color) ? data.ootd.color : (data.ootdColor || null);
+      if (remoteOotdColor) {
+        if (!window.currentDayData.ootd) window.currentDayData.ootd = {};
+        window.currentDayData.ootd.color = remoteOotdColor;
+        if (oColorBadge) oColorBadge.style.backgroundColor = remoteOotdColor;
+        if (oColorInput) oColorInput.value = remoteOotdColor;
+      }
+      if (typeof renderOotd === 'function') renderOotd();
+
+      if (Array.isArray(data.expenses)) {
+        window.currentDayData.expenses = data.expenses;
+      }
+      if (typeof renderExpenseWidget === 'function') renderExpenseWidget();
+      if (typeof renderTodayExpenses === 'function') renderTodayExpenses();
+      if (typeof renderAccountBookCalendar === 'function') renderAccountBookCalendar();
+
+      const bgm = data.bgm || {};
+      const bgmSearchEl = document.getElementById('bgmSearchInput');
+      const bgmInfoEl = document.getElementById('bgmInfoText');
+      const bgmCoverEl = document.getElementById('bgmCoverImg');
+      if (bgmSearchEl) bgmSearchEl.value = bgm.song || '';
+      if (bgmInfoEl) bgmInfoEl.innerText = bgm.info || 'BGM을 검색해보세요';
+      if (bgmCoverEl) {
+        bgmCoverEl.src = bgm.cover || 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=100&auto=format&fit=crop&q=60';
+      }
+
+      // 🥗 수면 · 체중 · 간식 · 식단 완전 초기화 및 복원 (기록 없는 날 잔상 방지)
+      const health = data.health || {};
+      const snacks = health.snacks || {};
+      const meals = Array.isArray(health.meals) ? health.meals : [];
+
+      if (document.getElementById('sleepBedTime')) document.getElementById('sleepBedTime').value = health.sleepBed || '';
+      if (document.getElementById('sleepWakeTime')) document.getElementById('sleepWakeTime').value = health.sleepWake || '';
+      if (document.getElementById('todayWeight')) document.getElementById('todayWeight').value = health.weight || '';
+
+      if (document.getElementById('snackTime_am')) document.getElementById('snackTime_am').value = snacks.amTime || '';
+      if (document.getElementById('snackMenu_am')) document.getElementById('snackMenu_am').value = snacks.amMenu || '';
+      if (document.getElementById('snackTime_pm')) document.getElementById('snackTime_pm').value = snacks.pmTime || '';
+      if (document.getElementById('snackMenu_pm')) document.getElementById('snackMenu_pm').value = snacks.pmMenu || '';
+      if (document.getElementById('snackTime_night')) document.getElementById('snackTime_night').value = snacks.nightTime || '';
+      if (document.getElementById('snackMenu_night')) document.getElementById('snackMenu_night').value = snacks.nightMenu || '';
+
+      [1, 2, 3].forEach((i, idx) => {
+        const m = meals[idx] || {};
+        if (document.getElementById(`mealTime_${i}`)) document.getElementById(`mealTime_${i}`).value = m.time || '';
+        if (document.getElementById(`sugarPost_${i}`)) document.getElementById(`sugarPost_${i}`).value = m.sugarPost || '';
+        if (document.getElementById(`mealMenu_${i}`)) document.getElementById(`mealMenu_${i}`).value = m.menu || '';
+        if (document.getElementById(`mealVege_${i}`)) document.getElementById(`mealVege_${i}`).checked = !!m.vege;
+        if (document.getElementById(`mealAcv_${i}`)) document.getElementById(`mealAcv_${i}`).checked = !!m.acv;
+        if (document.getElementById(`mealWalk_${i}`)) document.getElementById(`mealWalk_${i}`).checked = !!m.walk;
+        if (document.getElementById(`mealCond_${i}`)) document.getElementById(`mealCond_${i}`).value = m.cond || '';
+        if (i === 1 && document.getElementById('sugarFast')) {
+          document.getElementById('sugarFast').value = m.sugarFast || '';
+        }
+      });
+
+      document.querySelectorAll('input[id^="suppChk_"]').forEach(chk => {
+        chk.checked = !!(health.supplements && health.supplements[chk.id]);
+      });
 
       renderDrinkTracker(data);
 
-      if (data.knit) {
-        const knitProjEl = document.getElementById('knitCurrentProject');
-        const knitRowEl = document.getElementById('knitRowCount');
-        const knitTipEl = document.getElementById('knitSectionTip');
-        if (knitProjEl) knitProjEl.value = data.knit.project || '';
-        if (knitRowEl) knitRowEl.innerText = data.knit.rows || '0';
-        if (knitTipEl) knitTipEl.value = data.knit.tip || '';
-      }
-      if (data.book) {
-        const bookTitleEl = document.getElementById('bookCurrentTitle');
-        const bookPagesEl = document.getElementById('bookTodayPages');
-        if (bookTitleEl) bookTitleEl.value = data.book.title || '';
-        if (bookPagesEl) bookPagesEl.value = data.book.pages || '';
-      }
+      const knit = data.knit || {};
+      if (document.getElementById('knitCurrentProject')) document.getElementById('knitCurrentProject').value = knit.project || '';
+      if (document.getElementById('knitRowCount')) document.getElementById('knitRowCount').innerText = knit.rows || '0';
+      if (document.getElementById('knitSectionTip')) document.getElementById('knitSectionTip').value = knit.tip || '';
+
+      const book = data.book || {};
+      if (document.getElementById('bookCurrentTitle')) document.getElementById('bookCurrentTitle').value = book.title || '';
+      if (document.getElementById('bookTodayPages')) document.getElementById('bookTodayPages').value = book.pages || '';
+
+      if (document.getElementById('dailyMemo')) document.getElementById('dailyMemo').value = data.memo || '';
 
       if (data.timetable) {
         Object.keys(data.timetable).forEach(k => {
@@ -12180,6 +12172,11 @@ function clearMediaTagFilter() {
   renderMediaShelf();
 }
 
+function canRateMediaItem(item) {
+  if (!item) return false;
+  return item.status === 'completed' || item.status === 'stopped' || (item.status === 'watching' && item.rewatch === 'ongoing');
+}
+
 function renderMediaShelf() {
   const container = document.getElementById('mediaShelfList');
   if (!container) return;
@@ -12201,7 +12198,7 @@ function renderMediaShelf() {
     }
   });
 
-  const ratedItems = items.filter(i => (i.status === 'completed' || i.status === 'stopped') && parseFloat(i.rating) > 0);
+  const ratedItems = items.filter(i => canRateMediaItem(i) && parseFloat(i.rating) > 0);
   const avgRating = ratedItems.length > 0
     ? (ratedItems.reduce((acc, cur) => acc + parseFloat(cur.rating), 0) / ratedItems.length).toFixed(1)
     : '0.0';
@@ -12263,8 +12260,8 @@ function renderMediaShelf() {
   container.innerHTML = filtered.map(item => {
     const latestLog = (item.logs && item.logs.length > 0) ? item.logs[0] : null;
     const sig = signalIcons[item.signal] || '';
-    const isFinished = item.status === 'completed' || item.status === 'stopped';
-    const ratingVal = isFinished ? (parseFloat(item.rating) || 0) : 0;
+    const showRating = canRateMediaItem(item);
+    const ratingVal = showRating ? (parseFloat(item.rating) || 0) : 0;
     const rewatchBadge = item.rewatch === 'ongoing'
       ? `<span class="text-[9px] bg-teal-50 text-teal-700 border border-teal-200 px-1 rounded font-bold">🔄상시</span>`
       : (parseInt(item.rewatch, 10) >= 2
@@ -12311,7 +12308,7 @@ function renderMediaShelf() {
           ${tagsInlineHtml}
           <div class="flex items-center justify-between text-[10px]">
             <span>
-              ${isFinished
+              ${showRating
                 ? (ratingVal > 0 ? `<span class="text-amber-500 font-medium">${getRatingStars(ratingVal)} ${ratingVal.toFixed(1)}</span>` : '<span class="text-stone-300">별점 미등록</span>')
                 : ''}
             </span>
@@ -12323,6 +12320,335 @@ function renderMediaShelf() {
       </div>
     `;
   }).join('');
+}
+
+// -------------------------------------------------------------------------
+// 6. 콘텐츠보관함 등록/수정 모달 제어
+// -------------------------------------------------------------------------
+function openMediaModal(editId = null) {
+  const modal = document.getElementById('mediaDetailModal');
+  if (!modal) return;
+
+  document.getElementById('mediaEditId').value = editId || '';
+  const logsContainer = document.getElementById('mediaLogsEditContainer');
+  if (logsContainer) logsContainer.innerHTML = '';
+
+  if (editId) {
+    const item = (window.mingleMediaList || []).find(m => String(m.id) === String(editId));
+    if (!item) return;
+
+    document.getElementById('mediaModalTitle').innerHTML = '<span>📺</span> 작품 정보 수정';
+    document.getElementById('mediaModalDeleteBtn')?.classList.remove('hidden');
+
+    document.getElementById('mediaInputTitle').value = item.title || '';
+    document.getElementById('mediaLinkUrl').value = item.linkUrl || '';
+    document.getElementById('mediaCoverUrl').value = item.cover || '';
+    previewMediaCoverFromUrl(item.cover || '');
+
+    document.getElementById('mediaInputCategory').value = item.category || '드라마';
+    document.getElementById('mediaInputPlatform').value = item.platform || '넷플릭스';
+    document.getElementById('mediaInputStatus').value = item.status || 'watching';
+    document.getElementById('mediaInputRewatch').value = String(item.rewatch || '1');
+    document.getElementById('mediaInputStartDate').value = item.startDate || '';
+    document.getElementById('mediaInputEndDate').value = item.endDate || '';
+    document.getElementById('mediaInputSignal').value = item.signal || 'none';
+    document.getElementById('mediaInputRating').value = canRateMediaItem(item) ? String(item.rating ?? '0') : '0';
+    document.getElementById('mediaInputWishMemo').value = item.wishMemo || '';
+    document.getElementById('mediaInputTags').value = item.tags || '';
+
+    const revEl = document.getElementById('mediaInputReview');
+    revEl.value = item.review || '';
+    setTimeout(() => { revEl.style.height = ''; revEl.style.height = revEl.scrollHeight + 'px'; }, 10);
+
+    if (Array.isArray(item.logs) && item.logs.length > 0) {
+      item.logs.forEach(l => addMediaEditLogField(l));
+    }
+  } else {
+    document.getElementById('mediaModalTitle').innerHTML = '<span>📺</span> 새 작품 등록';
+    document.getElementById('mediaModalDeleteBtn')?.classList.add('hidden');
+
+    document.getElementById('mediaInputTitle').value = '';
+    document.getElementById('mediaLinkUrl').value = '';
+    document.getElementById('mediaCoverUrl').value = '';
+    previewMediaCoverFromUrl('');
+
+    document.getElementById('mediaInputCategory').value = '드라마';
+    document.getElementById('mediaInputPlatform').value = '넷플릭스';
+    document.getElementById('mediaInputStatus').value = 'wish';
+    document.getElementById('mediaInputRewatch').value = '1';
+    document.getElementById('mediaInputStartDate').value = '';
+    document.getElementById('mediaInputEndDate').value = '';
+    document.getElementById('mediaInputSignal').value = 'none';
+    document.getElementById('mediaInputRating').value = '0';
+    document.getElementById('mediaInputWishMemo').value = '';
+    document.getElementById('mediaInputTags').value = '';
+    document.getElementById('mediaInputReview').value = '';
+  }
+
+  modal.classList.remove('hidden');
+}
+
+function closeMediaDetailModal() {
+  document.getElementById('mediaDetailModal')?.classList.add('hidden');
+}
+
+function addMediaEditLogField(logObj = {}) {
+  const container = document.getElementById('mediaLogsEditContainer');
+  if (!container) return;
+  const row = document.createElement('div');
+  row.className = 'media-edit-log-row p-2 bg-white border border-indigo-200/80 rounded-lg space-y-1.5';
+  const logId = logObj.id || ('log_' + Date.now() + '_' + Math.floor(Math.random() * 1000));
+  row.innerHTML = `
+    <input type="hidden" class="edit-log-id" value="${logId}">
+    <div class="flex gap-1 items-center">
+      <input type="date" value="${logObj.date || currentDate}" class="edit-log-date bg-stone-50 border border-stone-200 rounded px-1.5 py-0.5 text-[10px] font-mono">
+      <input type="text" value="${(logObj.episode || '').replace(/"/g, '&quot;')}" placeholder="회차 (예: 3화)" class="edit-log-ep flex-1 min-w-0 bg-stone-50 border border-stone-200 rounded px-2 py-0.5 text-[11px] font-bold">
+      <button type="button" onclick="this.closest('.media-edit-log-row').remove()" class="text-stone-300 hover:text-rose-500 text-xs px-1">✕</button>
+    </div>
+    <div class="flex gap-1 items-center">
+      <input type="text" value="${(logObj.timeRange || '').replace(/"/g, '&quot;')}" placeholder="시간(선택)" class="edit-log-time w-20 bg-stone-50 border border-stone-200 rounded px-1.5 py-0.5 text-[10px] font-mono">
+      <input type="text" value="${(logObj.note || '').replace(/"/g, '&quot;')}" placeholder="이번 회차 감상 메모..." class="edit-log-note flex-1 min-w-0 bg-stone-50 border border-stone-200 rounded px-2 py-0.5 text-[11px]">
+    </div>
+  `;
+  container.appendChild(row);
+}
+
+function saveMediaMaster() {
+  const title = document.getElementById('mediaInputTitle').value.trim();
+  if (!title) {
+    alert('작품명을 입력해주세요!');
+    return;
+  }
+
+  const logs = [];
+  document.querySelectorAll('.media-edit-log-row').forEach(row => {
+    const id = row.querySelector('.edit-log-id')?.value || ('log_' + Date.now());
+    const date = row.querySelector('.edit-log-date')?.value || currentDate;
+    const episode = row.querySelector('.edit-log-ep')?.value.trim() || '';
+    const timeRange = row.querySelector('.edit-log-time')?.value.trim() || '';
+    const note = row.querySelector('.edit-log-note')?.value.trim() || '';
+    if (episode || note) {
+      logs.push({ id, date, episode: episode || '감상', timeRange, note });
+    }
+  });
+
+  const linkUrl = document.getElementById('mediaLinkUrl').value.trim();
+  let cover = document.getElementById('mediaCoverUrl').value.trim();
+  if (!cover && linkUrl) cover = extractYoutubeThumbnail(linkUrl);
+
+  const statusVal = document.getElementById('mediaInputStatus').value;
+  const rewatchVal = document.getElementById('mediaInputRewatch').value;
+  const rawRating = document.getElementById('mediaInputRating').value;
+  const finalRating = canRateMediaItem({ status: statusVal, rewatch: rewatchVal }) ? rawRating : '0';
+
+  const editId = document.getElementById('mediaEditId').value;
+  const items = [...(window.mingleMediaList || [])];
+
+  const payload = {
+    title,
+    linkUrl,
+    cover,
+    category: document.getElementById('mediaInputCategory').value,
+    platform: document.getElementById('mediaInputPlatform').value,
+    status: statusVal,
+    rewatch: rewatchVal,
+    startDate: document.getElementById('mediaInputStartDate').value,
+    endDate: document.getElementById('mediaInputEndDate').value,
+    signal: document.getElementById('mediaInputSignal').value,
+    rating: finalRating,
+    wishMemo: document.getElementById('mediaInputWishMemo').value.trim(),
+    tags: document.getElementById('mediaInputTags').value.trim(),
+    review: document.getElementById('mediaInputReview').value.trim(),
+    logs
+  };
+
+  if (editId) {
+    const idx = items.findIndex(m => String(m.id) === String(editId));
+    if (idx !== -1) {
+      items[idx] = { ...items[idx], ...payload };
+    }
+  } else {
+    items.unshift({
+      id: 'media_' + Date.now(),
+      ...payload
+    });
+  }
+
+  saveMediaListToFirebase(items);
+  closeMediaDetailModal();
+}
+
+function deleteCurrentMedia() {
+  const editId = document.getElementById('mediaEditId').value;
+  if (!editId) return;
+  if (!confirm('이 작품을 콘텐츠 보관함에서 삭제할까요?')) return;
+
+  const items = (window.mingleMediaList || []).filter(m => String(m.id) !== String(editId));
+  saveMediaListToFirebase(items);
+  closeMediaDetailModal();
+}
+
+function saveMediaListToFirebase(items) {
+  window.mingleMediaList = items;
+  renderMediaShelf();
+  refreshTodayLogTargetOptions();
+  if (db) {
+    db.collection('drawer_media').doc('master').set({ items }).catch(console.error);
+  }
+}
+
+// -------------------------------------------------------------------------
+// 7. 콘텐츠보관함: 감상 전용 모달
+// -------------------------------------------------------------------------
+function toggleMediaQuickLogForm() {
+  const form = document.getElementById('mediaQuickLogForm');
+  if (form) form.classList.toggle('hidden');
+}
+
+function openMediaViewModal(id) {
+  const item = (window.mingleMediaList || []).find(m => String(m.id) === String(id));
+  if (!item) return;
+
+  let modalEl = document.getElementById('modalMediaViewOnly');
+  if (!modalEl) {
+    modalEl = document.createElement('div');
+    modalEl.id = 'modalMediaViewOnly';
+    document.body.appendChild(modalEl);
+  }
+
+  const statusBadges = {
+    wish: '<span class="bg-stone-100 text-stone-600 border border-stone-200 text-[10px] px-2 py-0.5 rounded font-bold">👀 보고싶음</span>',
+    watching: '<span class="bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] px-2 py-0.5 rounded font-bold">▶️ 보는 중</span>',
+    completed: '<span class="bg-amber-50 text-amber-900 border border-amber-200 text-[10px] px-2 py-0.5 rounded font-bold">🏆 완주</span>',
+    stopped: '<span class="bg-rose-50 text-rose-800 border border-rose-200 text-[10px] px-2 py-0.5 rounded font-bold">⏸️ 보류·하차</span>'
+  };
+  const signalMap = {
+    green: '<span class="bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] px-1.5 py-0.5 rounded font-bold">🟢 강추</span>',
+    yellow: '<span class="bg-amber-50 text-amber-800 border border-amber-200 text-[10px] px-1.5 py-0.5 rounded font-bold">🟡 무난</span>',
+    red: '<span class="bg-rose-50 text-rose-800 border border-rose-200 text-[10px] px-1.5 py-0.5 rounded font-bold">🔴 비추</span>',
+    none: ''
+  };
+
+  const rewatchTag = item.rewatch === 'ongoing'
+    ? `<span class="bg-teal-50 text-teal-700 px-1.5 py-0.5 rounded text-[10px] font-bold">🔄 상시 시청</span>`
+    : (parseInt(item.rewatch, 10) >= 2
+      ? `<span class="bg-purple-50 text-purple-700 px-1.5 py-0.5 rounded text-[10px] font-bold">🔁${item.rewatch}회차</span>`
+      : '');
+
+  const logs = item.logs || [];
+  const logsHtml = logs.length > 0 ? logs.map((l, idx) => `
+    <div class="p-2.5 bg-white rounded-xl border border-indigo-100/80 space-y-1">
+      <div class="flex items-center justify-between text-[10px]">
+        <div class="flex items-center gap-1.5">
+          <span class="font-mono text-stone-400">${l.date}</span>
+          <span class="font-bold text-indigo-800 bg-indigo-50 px-1.5 py-0.2 rounded">${l.episode}</span>
+          ${l.timeRange ? `<span class="text-stone-400 font-mono">⏱️ ${l.timeRange}</span>` : ''}
+        </div>
+        <button type="button" onclick="deleteMediaEpisodeLog('${item.id}', ${idx})" class="text-stone-300 hover:text-rose-500 text-xs">✕</button>
+      </div>
+      ${l.note ? `<p class="text-[11px] text-stone-700 leading-relaxed whitespace-pre-wrap">${l.note}</p>` : ''}
+    </div>
+  `).join('') : '<p class="text-[11px] text-stone-400 py-3 text-center">아직 기록된 회차별 감상이 없어요 🎬</p>';
+
+  const ratingVal = canRateMediaItem(item) ? (parseFloat(item.rating) || 0) : 0;
+  const isYt = isYoutubeMedia(item);
+  const coverSrc = formatMediaCoverUrl(item.cover);
+  const tags = parseMediaTags(item.tags);
+
+  const headerHtml = isYt ? `
+      <div class="pt-8 pb-3 border-b border-stone-100 space-y-2.5">
+        ${coverSrc ? `
+          <div class="w-full aspect-video rounded-xl border border-stone-200 shadow-xs overflow-hidden bg-stone-100">
+            <img src="${coverSrc}" class="w-full h-full object-cover">
+          </div>
+        ` : ''}
+        <div class="space-y-1.5">
+          <div class="flex flex-wrap gap-1">
+            ${statusBadges[item.status] || ''}
+            ${signalMap[item.signal] || ''}
+            <span class="bg-stone-100 text-stone-600 px-1.5 py-0.5 rounded text-[10px] font-medium">${item.category}</span>
+            <span class="bg-rose-50 text-rose-700 px-1.5 py-0.5 rounded text-[10px] font-bold">${item.platform}</span>
+            ${rewatchTag}
+          </div>
+          <h4 class="font-bold text-sm text-stone-800 leading-snug break-words">${item.title}</h4>
+          <div class="flex items-center justify-between pt-0.5">
+            <div>${ratingVal > 0 ? `<span class="text-[11px] text-amber-500 font-bold">${getRatingStars(ratingVal)} <span class="text-stone-400">${ratingVal.toFixed(1)}</span></span>` : ''}</div>
+            ${item.linkUrl ? `<a href="${item.linkUrl}" target="_blank" rel="noopener noreferrer" class="inline-block text-[10px] bg-stone-800 text-white px-2.5 py-1 rounded-lg font-bold hover:bg-stone-900">🔗 보러가기 ↗</a>` : ''}
+          </div>
+        </div>
+      </div>
+  ` : `
+      <div class="flex gap-3.5 items-start pt-8 pb-3 border-b border-stone-100">
+        <div class="w-20 h-28 rounded-lg border border-stone-200 shadow-sm shrink-0 overflow-hidden bg-stone-100 flex items-center justify-center">
+          ${coverSrc ? `<img src="${coverSrc}" class="w-full h-full object-cover">` : `<span class="text-2xl">🎬</span>`}
+        </div>
+        <div class="flex-1 space-y-1.5 min-w-0">
+          <div class="flex flex-wrap gap-1">
+            ${statusBadges[item.status] || ''}
+            ${signalMap[item.signal] || ''}
+          </div>
+          <h4 class="font-bold text-sm text-stone-800 leading-snug break-words">${item.title}</h4>
+          <div class="flex items-center gap-1 flex-wrap text-[10px] text-stone-500">
+            <span class="bg-stone-100 px-1.5 py-0.5 rounded font-medium">${item.category}</span>
+            <span class="bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded font-bold">${item.platform}</span>
+            ${rewatchTag}
+          </div>
+          ${ratingVal > 0 ? `<div class="text-[11px] text-amber-500 font-bold">${getRatingStars(ratingVal)} <span class="text-stone-400">${ratingVal.toFixed(1)}</span></div>` : ''}
+          ${item.linkUrl ? `<a href="${item.linkUrl}" target="_blank" rel="noopener noreferrer" class="inline-block text-[10px] bg-stone-800 text-white px-2.5 py-1 rounded-lg font-bold mt-1 hover:bg-stone-900">🔗 보러가기 ↗</a>` : ''}
+        </div>
+      </div>
+  `;
+
+  modalEl.className = 'fixed inset-0 z-[80] bg-black/40 backdrop-blur-xs flex items-center justify-center p-4';
+  modalEl.innerHTML = `
+    <div class="bg-white rounded-2xl p-5 max-w-sm w-full shadow-xl max-h-[88vh] overflow-y-auto no-scrollbar flex flex-col relative space-y-3.5">
+      <div class="absolute top-4 right-4 flex gap-1.5">
+        <button type="button" onclick="openMediaEditFromView('${item.id}')" class="bg-stone-100 hover:bg-stone-200 text-stone-600 px-2 py-1.5 rounded-lg text-[10px] font-bold transition">✏️ 수정</button>
+        <button type="button" onclick="document.getElementById('modalMediaViewOnly').classList.add('hidden')" class="bg-stone-100 hover:bg-rose-100 hover:text-rose-500 text-stone-500 px-2 py-1.5 rounded-lg text-[10px] font-bold transition">✕ 닫기</button>
+      </div>
+
+      ${headerHtml}
+
+      ${item.wishMemo || tags.length > 0 || item.review ? `
+        <div class="bg-stone-50 border border-stone-100 p-3 rounded-xl space-y-2 text-xs">
+          ${item.wishMemo ? `<p class="text-[11px] text-stone-600 font-medium">💡 ${item.wishMemo}</p>` : ''}
+          ${tags.length > 0 ? `
+            <div class="flex flex-wrap gap-1.5">
+              ${tags.map(t => `<button type="button" onclick="filterMediaByTag('${t.replace(/'/g, "\\'")}')" class="text-[10px] bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/80 px-2 py-0.5 rounded-full font-bold transition">#${t}</button>`).join('')}
+            </div>
+          ` : ''}
+          ${item.review ? `<p class="text-[11px] text-stone-700 leading-relaxed whitespace-pre-wrap pt-1.5 border-t border-stone-200/60">${item.review}</p>` : ''}
+        </div>
+      ` : ''}
+
+      <div class="space-y-2">
+        <div class="flex items-center justify-between">
+          <h4 class="text-[11px] font-bold text-stone-600">📜 회차별 감상 기록 (${logs.length}건)</h4>
+          <button type="button" onclick="toggleMediaQuickLogForm()" class="text-[10px] bg-indigo-600 hover:bg-indigo-700 text-white px-2.5 py-1 rounded-lg font-bold shadow-2xs transition">+ 회차 추가</button>
+        </div>
+
+        <div id="mediaQuickLogForm" class="hidden bg-indigo-50/60 border border-indigo-100 p-3 rounded-xl space-y-2 text-xs">
+          <div class="grid grid-cols-2 gap-1.5">
+            <input type="date" id="mediaLogDate" value="${currentDate}" class="bg-white border border-indigo-200/80 rounded-lg px-2 py-1 text-[11px]">
+            <input type="text" id="mediaLogEpisode" placeholder="회차/분량 (예: 731화)" class="bg-white border border-indigo-200/80 rounded-lg px-2 py-1 text-[11px]">
+          </div>
+          <div class="flex items-center gap-1.5 text-[10px] text-stone-500">
+            <span>⏱️ 시청시간(선택):</span>
+            <input type="text" id="mediaLogStartTime" maxlength="5" placeholder="21:00" onkeyup="formatSmartTimeInput(this)" class="w-12 bg-white border border-indigo-200/80 rounded-lg px-1 py-1 text-center font-mono text-[11px]">
+            <span>~</span>
+            <input type="text" id="mediaLogEndTime" maxlength="5" placeholder="22:00" onkeyup="formatSmartTimeInput(this)" class="w-12 bg-white border border-indigo-200/80 rounded-lg px-1 py-1 text-center font-mono text-[11px]">
+          </div>
+          <textarea id="mediaLogNote" rows="2" placeholder="이번 회차 감상 메모..." class="w-full bg-white border border-indigo-200/80 rounded-lg p-2 text-[11px] resize-none focus:outline-none"></textarea>
+          <button type="button" onclick="addMediaEpisodeLog('${item.id}')" class="w-full py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px] rounded-lg shadow-2xs transition">
+            + 감상 로그 저장하기
+          </button>
+        </div>
+
+        <div class="space-y-1.5 max-h-52 overflow-y-auto pr-0.5">${logsHtml}</div>
+      </div>
+    </div>
+  `;
+  modalEl.classList.remove('hidden');
 }
 
 // -------------------------------------------------------------------------
@@ -13263,7 +13589,9 @@ function renderStatsSummaryModal() {
           const coverSrc = isBook ? getBookCoverUrl(item) : formatMediaCoverUrl(item.cover);
           const logsArr = isBook ? (item.history || []) : (item.logs || []);
           const monthLogs = logsArr.filter(l => l.date && l.date.startsWith(thisMonth));
-          const isFin = item.status === 'completed' || item.status === 'stopped';
+          const isFin = isBook
+            ? (item.status === 'completed' || item.status === 'stopped')
+            : canRateMediaItem(item);
           const rVal = isFin ? (parseFloat(item.rating) || 0) : 0;
 
           return `
@@ -13288,7 +13616,12 @@ function renderStatsSummaryModal() {
   } else {
     headerTitle = isBook ? '🏆 독서 명예의 전당 (별점순)' : '🏆 감상 명예의 전당 (별점순)';
     const ranked = rawList
-      .filter(item => (item.status === 'completed' || item.status === 'stopped') && parseFloat(item.rating) > 0)
+      .filter(item => {
+        const canRate = isBook
+          ? (item.status === 'completed' || item.status === 'stopped')
+          : canRateMediaItem(item);
+        return canRate && parseFloat(item.rating) > 0;
+      })
       .sort((a, b) => parseFloat(b.rating) - parseFloat(a.rating));
 
     const medals = ['🥇', '🥈', '🥉'];
