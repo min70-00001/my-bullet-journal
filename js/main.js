@@ -2457,7 +2457,22 @@ function deleteClothFromCloset(id) {
       localStorage.setItem('mingle_diary_days', JSON.stringify(all));
     }
 
-const existing = (window.currentDayData && window.currentDayData.date === currentDate)
+     function saveDayData() {
+      const timetableData = {};
+      for (let h = 7; h <= 24; h++) {
+        const hourStr = h < 10 ? `0${h}` : `${h}`;
+        for (let b = 0; b < 6; b++) {
+          const cell = document.getElementById(`cell_${hourStr}_${b}`);
+          if (cell && cell.innerText) {
+            timetableData[`${hourStr}_${b}`] = {
+              text: cell.innerText,
+              category: cell.dataset.category || 'custom'
+            };
+          }
+        }
+      }
+
+      const existing = (window.currentDayData && window.currentDayData.date === currentDate)
         ? window.currentDayData
         : (getDayDataLocal(currentDate) || {});
 
