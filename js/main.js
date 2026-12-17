@@ -16208,6 +16208,53 @@ function copyMinglelimArchive() {
 // =========================================================================
 let mingleShortcutExpanded = false;
 
+function isMingleElVisible(el) {
+  return !!(el && !el.classList.contains('hidden') && el.style.display !== 'none');
+}
+
+function getActiveDrawerQuickAddMeta() {
+  if (!isMingleElVisible(document.getElementById('view-drawer'))) return null;
+  if (isMingleElVisible(document.getElementById('drawerBookModule'))) {
+    return { type: 'book', label: '도서 등록', bgClass: 'bg-emerald-600 hover:bg-emerald-700' };
+  }
+  if (isMingleElVisible(document.getElementById('drawerMediaModule'))) {
+    return { type: 'media', label: '작품 등록', bgClass: 'bg-indigo-600 hover:bg-indigo-700' };
+  }
+  return null;
+}
+
+function syncMingleQuickAddFab() {
+  const btn = document.getElementById('mingleQuickAddFab');
+  if (!btn) return;
+  const meta = getActiveDrawerQuickAddMeta();
+  const shouldShow = Boolean(meta && !mingleShortcutExpanded);
+  btn.className = `${shouldShow ? 'flex' : 'hidden'} w-11 h-11 rounded-full ${meta ? meta.bgClass : 'bg-stone-800'} text-white shadow-lg border border-white/25 items-center justify-center transition active:scale-95`;
+  if (meta) {
+    btn.title = meta.label;
+    btn.setAttribute('aria-label', meta.label);
+  }
+}
+
+function runMingleQuickAdd() {
+  const meta = getActiveDrawerQuickAddMeta();
+  if (!meta) return;
+  if (meta.type === 'book' && typeof openBookModal === 'function') {
+    openBookModal();
+  } else if (meta.type === 'media' && typeof openMediaModal === 'function') {
+    openMediaModal();
+  }
+}
+
+function observeMingleQuickAddContext() {
+  if (window._mingleQuickAddObserver || typeof MutationObserver === 'undefined') return;
+  const observer = new MutationObserver(() => syncMingleQuickAddFab());
+  ['view-drawer', 'drawerBookModule', 'drawerMediaModule'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) observer.observe(el, { attributes: true, attributeFilter: ['class', 'style'] });
+  });
+  window._mingleQuickAddObserver = observer;
+}
+
 function toggleMingleFloatingShortcut(forceState) {
   mingleShortcutExpanded = (typeof forceState === 'boolean') ? forceState : !mingleShortcutExpanded;
   const menu = document.getElementById('mingleShortcutMenu');
@@ -16219,6 +16266,7 @@ function toggleMingleFloatingShortcut(forceState) {
   if (mainBtn) {
     mainBtn.innerHTML = mingleShortcutExpanded ? '<span class="text-xs font-bold">✕</span>' : '<span>🐾</span>';
   }
+  syncMingleQuickAddFab();
 }
 
 function runMingleShortcut(action) {
@@ -16263,11 +16311,18 @@ function initMingleFloatingShortcut() {
         <span>⬇️</span><span>맨 아래로</span>
       </button>
     </div>
+    <button type="button" id="mingleQuickAddFab" onclick="runMingleQuickAdd()" class="hidden w-11 h-11 rounded-full bg-emerald-600 text-white shadow-lg border border-white/25 items-center justify-center transition active:scale-95">
+      <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 5v14M5 12h14"/>
+      </svg>
+    </button>
     <button type="button" id="mingleShortcutMainBtn" onclick="toggleMingleFloatingShortcut()" title="빠른 이동 메뉴" class="w-11 h-11 rounded-full bg-stone-800/90 hover:bg-stone-900 text-white shadow-lg border border-stone-700/40 flex items-center justify-center text-lg transition active:scale-95">
       <span>🐾</span>
     </button>
   `;
   document.body.appendChild(wrap);
+  observeMingleQuickAddContext();
+  syncMingleQuickAddFab();
 }
 
 window.addEventListener('DOMContentLoaded', () => {
