@@ -16092,22 +16092,17 @@ function enhanceMingleCalendarUI() {
         <div class="ml-cal-slot h-2"></div>
       `;
     } else if (mingleCalViewMode === 'ootd') {
-      const mainPiece = ootdInfo.categories.outer[0] || ootdInfo.categories.top[0] || ootdInfo.categories.bottom[0] || ootdInfo.flatItems[0] || null;
-      const firstOutfit = (mainPiece && mainPiece.name) || ootdInfo.memo || '';
-      const shortOotd = firstOutfit.length > 4 ? firstOutfit.slice(0, 4) : firstOutfit;
       const hasAnyOotd = !!(ootdInfo.color || ootdInfo.flatItems.length > 0 || ootdInfo.memo);
       cell.innerHTML = `
         <div class="ml-cal-slot flex items-center justify-between w-full leading-none">
           <span class="text-[10px] ${dayColorClass}">${dayNum}</span>
-          ${ootdInfo.flatItems.length > 1 ? `<span class="text-[8px] font-mono text-stone-400">+${ootdInfo.flatItems.length - 1}</span>` : ''}
         </div>
-        <div class="ml-cal-slot flex-1 flex flex-col items-center justify-center gap-0.5 overflow-hidden">
+        <div class="ml-cal-slot flex-1 flex items-center justify-center">
           ${hasAnyOotd
             ? (ootdInfo.color
                 ? `<span class="w-4 h-4 rounded-full border border-black/15 shadow-2xs shrink-0" style="background-color:${ootdInfo.color};"></span>`
                 : `<span class="text-xs leading-none">👗</span>`)
             : `<span class="text-[10px] text-stone-200">·</span>`}
-          ${shortOotd ? `<span class="text-[8px] text-stone-600 font-medium truncate max-w-full leading-none">${escMlEnhHtml(shortOotd)}</span>` : ''}
         </div>
         <div class="ml-cal-slot h-1.5"></div>
       `;
