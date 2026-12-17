@@ -1901,6 +1901,28 @@ function getDayDataForOotd(dateStr) {
   return {};
 }
 
+function normalizeOotdHex(color) {
+  if (!color) return '';
+  const hex = String(color).trim().toLowerCase();
+  if (/^#[0-9a-f]{3}$/.test(hex)) {
+    return '#' + hex[1] + hex[1] + hex[2] + hex[2] + hex[3] + hex[3];
+  }
+  return hex;
+}
+
+function syncOotdRepDots(color) {
+  const target = normalizeOotdHex(color);
+  document.querySelectorAll('[data-ootd-dot]').forEach(dot => {
+    const isMatch = Boolean(target && dot.dataset.ootdDot === target);
+    dot.setAttribute('aria-pressed', String(isMatch));
+    dot.classList.toggle('border-white', isMatch);
+    dot.classList.toggle('ring-2', isMatch);
+    dot.classList.toggle('ring-stone-500', isMatch);
+    dot.classList.toggle('scale-110', isMatch);
+    dot.classList.toggle('border-stone-300', !isMatch);
+  });
+}
+
 function renderOotd() {
   try {
     const closet = getClosetData();
@@ -1908,6 +1930,8 @@ function renderOotd() {
     const dayData = getDayDataForOotd(curD);
     const dayOotd = dayData.ootd || {};
     const ootdSel = dayData.ootdSelected || {};
+    const currentColor = dayOotd.color || '#ecdcc9';
+    const normalizedRepColor = normalizeOotdHex(currentColor);
 
     OOTD_CATEGORIES.forEach(cat => {
       const container = document.getElementById(`ootdSelected_${cat}`);
@@ -1934,13 +1958,15 @@ function renderOotd() {
 
         const displayName = item ? item.name : (savedName || String(id));
         const displayColor = item ? (item.color || detectClothColor(displayName)) : (savedColor || detectClothColor(displayName));
+        const normalizedDotColor = normalizeOotdHex(displayColor);
+        const isRepColor = Boolean(normalizedRepColor && normalizedDotColor === normalizedRepColor);
 
         const chip = document.createElement('span');
         chip.className = 'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-stone-100 text-stone-700 border border-stone-200';
         chip.innerHTML = `
-          <span class="w-2 h-2 rounded-full border border-stone-300 shrink-0" style="background-color: ${displayColor};"></span>
+          <button type="button" data-ootd-dot="${escapeOotdHtml(normalizedDotColor)}" onclick="onOotdColorChange('${escapeOotdJs(displayColor)}'); event.stopPropagation();" title="대표 컬러로 적용" aria-label="${escapeOotdHtml(displayName)} 색상을 대표 컬러로 적용" aria-pressed="${isRepColor ? 'true' : 'false'}" class="relative z-10 w-2.5 h-2.5 p-0 rounded-full shrink-0 cursor-pointer border transition-all active:scale-90 after:content-[''] after:absolute after:-inset-1.5 ${isRepColor ? 'border-white ring-2 ring-stone-500 scale-110' : 'border-stone-300 hover:scale-110'}" style="background-color: ${escapeOotdHtml(displayColor)};"></button>
           <span>${escapeOotdHtml(displayName)}</span>
-          <button type="button" onclick="toggleSelectCloth('${cat}', '${escapeOotdJs(id)}'); event.stopPropagation();" class="text-stone-400 hover:text-red-500 ml-0.5 text-xs font-bold leading-none">×</button>
+          <button type="button" onclick="toggleSelectCloth('${cat}', '${escapeOotdJs(id)}'); event.stopPropagation();" class="relative z-10 text-stone-400 hover:text-red-500 ml-0.5 text-xs font-bold leading-none">×</button>
         `;
         container.appendChild(chip);
       });
@@ -1948,9 +1974,8 @@ function renderOotd() {
 
     const badge = document.getElementById('ootdColorBadge');
     const input = document.getElementById('ootdColorInput');
-    const currentColor = dayOotd.color || '#ecdcc9';
     if (badge) badge.style.backgroundColor = currentColor;
-    if (input) input.value = currentColor;
+    if (input && /^#[0-9a-f]{6}$/.test(normalizedRepColor)) input.value = normalizedRepColor;
 
     const memoEl = document.getElementById('ootdMemoInput');
     if (memoEl) memoEl.value = dayOotd.memo || dayData.dailyOotdMemo || '';
@@ -1984,23 +2009,27 @@ function renderOotd() {
 }
 
 function onOotdColorChange(color) {
+  const normalizedColor = normalizeOotdHex(color);
+  if (!normalizedColor) return;
+
   const curDate = (typeof currentDate !== 'undefined' && currentDate) ? currentDate : REAL_TODAY_STR;
   const dayData = { ...getDayDataForOotd(curDate) };
   dayData.date = curDate;
-  dayData.ootd = { ...(dayData.ootd || {}), color };
+  dayData.ootd = { ...(dayData.ootd || {}), color: normalizedColor };
 
   window.currentDayData = dayData;
   window.mingleCalDaysCache[curDate] = dayData;
   window.mingleAllDiaryDaysCache[curDate] = dayData;
 
   const badge = document.getElementById('ootdColorBadge');
-  if (badge) badge.style.backgroundColor = color;
+  if (badge) badge.style.backgroundColor = normalizedColor;
   const input = document.getElementById('ootdColorInput');
-  if (input) input.value = color;
+  if (input && /^#[0-9a-f]{6}$/.test(normalizedColor)) input.value = normalizedColor;
+  syncOotdRepDots(normalizedColor);
 
   if (typeof db !== 'undefined' && db) {
     db.collection('diary_days').doc(curDate).set({
-      ootd: { color }
+      ootd: { color: normalizedColor }
     }, { merge: true }).catch(err => console.error(err));
   }
 
