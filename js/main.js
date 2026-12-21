@@ -13518,11 +13518,113 @@ window.saveBookDetail = saveBookMaster;
 window.saveBook = saveBookMaster;
 
 // -------------------------------------------------------------------------
-// 4. 유튜브 썸네일 자동 추출 & 포스터 비율 자동 미리보기
+// 4. 유튜브 메타데이터 자동 추출 (제목·채널명·썸네일) & 채널명 칸 · 포스터 미리보기
 // -------------------------------------------------------------------------
+window.mingleMediaTags = [];
+window.mingleMediaTagsDocExists = false;
+window.mingleMediaSelectedTags = [];
+window.mingleMediaTagDropOpen = false;
+window.mingleMediaTagManageEditIdx = null;
+window.currentMediaSearchQuery = '';
+window.currentMediaTagFilter = '';
+let mediaMetaSubscribed = false;
+let mediaLinkFetchTimer = null;
+let mediaQuickLogFetchTimer = null;
+window._mediaMetaFetchSeq = 0;
+window._mediaQuickLogFetchSeq = 0;
+window._mediaQuickLogLastAuthor = '';
+
+function escapeMediaHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function escapeMediaJs(str) {
+  return String(str || '')
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/"/g, '&quot;')
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n');
+}
+
+function safeMediaHref(url) {
+  const clean = String(url || '').trim();
+  return /^https?:\/\//i.test(clean) ? clean : '';
+}
+
+function parseMediaTags(tagInput) {
+  if (Array.isArray(tagInput)) {
+    return Array.from(new Set(
+      tagInput.map(t => String(t || '').replace(/^#/, '').trim()).filter(Boolean)
+    ));
+  }
+  const raw = String(tagInput || '').trim();
+  if (!raw) return [];
+  const parts = (raw.includes(',') || raw.includes('#'))
+    ? raw.split(/[#,]+/)
+    : raw.split(/\s+/);
+  return Array.from(new Set(parts.map(t => t.replace(/^#/, '').trim()).filter(Boolean)));
+}
+
+function getMediaItemTags(item) {
+  if (!item) return [];
+  return Array.isArray(item.tagsList) ? parseMediaTags(item.tagsList) : parseMediaTags(item.tags);
+}
+
+function getMediaTagPool() {
+  if (window.mingleMediaTagsDocExists) {
+    return window.mingleMediaTags || [];
+  }
+  const set = new Set(window.mingleMediaTags || []);
+  (window.mingleMediaList || []).forEach(item => getMediaItemTags(item).forEach(t => set.add(t)));
+  return Array.from(set);
+}
+
+function subscribeMediaMetaSettings() {
+  if (!db || mediaMetaSubscribed) return;
+  mediaMetaSubscribed = true;
+
+  db.collection('app_settings').doc('media_tags')
+    .onSnapshot(doc => {
+      if (doc.exists) {
+        window.mingleMediaTagsDocExists = true;
+        window.mingleMediaTags = Array.isArray(doc.data()?.tags) ? doc.data().tags : [];
+      } else {
+        window.mingleMediaTagsDocExists = false;
+        window.mingleMediaTags = [];
+      }
+      renderMediaTagsDropdownOnly();
+      renderMediaTagManageModal();
+    }, err => console.error('콘텐츠 태그 구독 오류:', err));
+
+  if (typeof subscribeLiveThreadsForDomain === 'function') {
+    subscribeLiveThreadsForDomain('media');
+  }
+}
+
+function saveMediaTagsToFirebase(nextList) {
+  window.mingleMediaTagsDocExists = true;
+  window.mingleMediaTags = nextList;
+  renderMediaTagsDropdownOnly();
+  renderMediaTagManageModal();
+  if (db) {
+    db.collection('app_settings').doc('media_tags').set({ tags: nextList }, { merge: true }).catch(console.error);
+  }
+}
+
+function extractYoutubeVideoId(url) {
+  if (!url) return '';
+  const match = String(url).match(/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|embed\/|v\/|live\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
+  return match && match[1] ? match[1] : '';
+}
+
 function isYoutubeMedia(itemOrUrl, category = '', platform = '') {
   if (typeof itemOrUrl === 'object' && itemOrUrl !== null) {
-    const u = (itemOrUrl.cover || itemOrUrl.linkUrl || '').toLowerCase();
+    const u = `${itemOrUrl.cover || ''} ${itemOrUrl.linkUrl || ''}`.toLowerCase();
     return itemOrUrl.category === '유튜브' || itemOrUrl.platform === '유튜브' || u.includes('youtube.com') || u.includes('youtu.be') || u.includes('img.youtube.com');
   }
   const u = String(itemOrUrl || '').toLowerCase();
@@ -13535,23 +13637,185 @@ function formatMediaCoverUrl(url) {
 }
 
 function extractYoutubeThumbnail(url) {
-  if (!url) return '';
-  const match = url.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/|v\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
-  return match && match[1] ? `https://img.youtube.com/vi/${match[1]}/mqdefault.jpg` : '';
+  const id = extractYoutubeVideoId(url);
+  return id ? `https://img.youtube.com/vi/${id}/mqdefault.jpg` : '';
+}
+
+async function fetchYoutubeOembedMeta(rawUrl) {
+  const clean = String(rawUrl || '').trim();
+  const ytId = extractYoutubeVideoId(clean);
+  if (!ytId) return null;
+  try {
+    const res = await fetch(`https://noembed.com/embed?url=${encodeURIComponent(clean)}`);
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!data || data.error) return null;
+    return {
+      title: String(data.title || '').trim(),
+      author: String(data.author_name || '').trim(),
+      thumb: `https://img.youtube.com/vi/${ytId}/mqdefault.jpg`
+    };
+  } catch (e) {
+    console.warn('유튜브 정보 조회 실패:', e);
+    return null;
+  }
+}
+
+function setMediaLinkFetchStatus(text, tone = 'muted') {
+  const el = document.getElementById('mediaLinkFetchStatus');
+  if (!el) return;
+  if (!text) {
+    el.className = 'hidden';
+    el.innerText = '';
+    return;
+  }
+  const toneCls = tone === 'ok'
+    ? 'text-emerald-700'
+    : (tone === 'warn' ? 'text-amber-700' : 'text-stone-400');
+  el.className = `text-[10px] mt-1 ${toneCls}`;
+  el.innerText = text;
+}
+
+function injectMediaLinkTools() {
+  const inp = document.getElementById('mediaLinkUrl');
+  if (!inp || inp.dataset.mlLinkToolsAttached === '1') return;
+  inp.dataset.mlLinkToolsAttached = '1';
+
+  const parent = inp.parentElement;
+  if (!parent) return;
+
+  const row = document.createElement('div');
+  row.className = 'flex items-center gap-1 w-full';
+  parent.insertBefore(row, inp);
+  inp.classList.add('flex-1', 'min-w-0');
+  row.appendChild(inp);
+
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.id = 'btnRefetchMediaMeta';
+  btn.title = '유튜브 제목·채널명·썸네일 다시 불러오기';
+  btn.className = 'px-2 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold shrink-0 transition';
+  btn.innerText = '🔄';
+  btn.onclick = () => {
+    const val = document.getElementById('mediaLinkUrl')?.value.trim() || '';
+    if (!extractYoutubeVideoId(val)) {
+      setMediaLinkFetchStatus('유튜브 영상 링크를 입력한 뒤 눌러주세요!', 'warn');
+      return;
+    }
+    triggerMediaYoutubeMetaFetch(val);
+  };
+  row.appendChild(btn);
+
+  const statusEl = document.createElement('p');
+  statusEl.id = 'mediaLinkFetchStatus';
+  statusEl.className = 'hidden';
+  if (row.nextSibling) parent.insertBefore(statusEl, row.nextSibling);
+  else parent.appendChild(statusEl);
+}
+
+function injectMediaChannelField() {
+  if (document.getElementById('mediaChannelFieldWrap')) return;
+  const catSel = document.getElementById('mediaInputCategory');
+  const platSel = document.getElementById('mediaInputPlatform');
+  if (!catSel && !platSel) return;
+
+  const bindToggle = (el) => {
+    if (!el || el.dataset.mlChanBound === '1') return;
+    el.dataset.mlChanBound = '1';
+    el.addEventListener('change', () => {
+      syncMediaChannelFieldVisibility();
+      previewMediaCoverFromUrl(document.getElementById('mediaCoverUrl')?.value || '');
+    });
+  };
+  bindToggle(catSel);
+  bindToggle(platSel);
+
+  const anchor = (catSel && catSel.closest('.grid')) || (platSel && platSel.closest('.grid')) || (platSel && platSel.parentElement) || (catSel && catSel.parentElement);
+  if (!anchor || !anchor.parentElement) return;
+
+  const wrap = document.createElement('div');
+  wrap.id = 'mediaChannelFieldWrap';
+  wrap.className = 'hidden space-y-1';
+  wrap.innerHTML = `
+    <label for="mediaInputChannel" class="text-[10px] font-bold text-rose-700 block">▶️ 채널명 <span class="font-normal text-stone-400">(유튜브 링크 입력 시 자동 채우기)</span></label>
+    <input type="text" id="mediaInputChannel" placeholder="예: 침착맨, 궤도..." class="w-full bg-rose-50/40 border border-rose-200/80 rounded-xl px-3 py-1.5 text-xs text-stone-800 placeholder:text-stone-300 focus:outline-none focus:border-rose-400">
+  `;
+  if (anchor.nextSibling) anchor.parentElement.insertBefore(wrap, anchor.nextSibling);
+  else anchor.parentElement.appendChild(wrap);
+}
+
+function syncMediaChannelFieldVisibility() {
+  const wrap = document.getElementById('mediaChannelFieldWrap');
+  if (!wrap) return;
+  const cat = document.getElementById('mediaInputCategory')?.value || '';
+  const plat = document.getElementById('mediaInputPlatform')?.value || '';
+  const show = cat === '유튜브' || plat === '유튜브';
+  wrap.classList.toggle('hidden', !show);
 }
 
 function onMediaLinkInput(url) {
-  const ytThumb = extractYoutubeThumbnail(url);
-  if (ytThumb) {
-    const coverInput = document.getElementById('mediaCoverUrl');
-    const catSelect = document.getElementById('mediaInputCategory');
-    const platSelect = document.getElementById('mediaInputPlatform');
-    if (catSelect) catSelect.value = '유튜브';
-    if (platSelect) platSelect.value = '유튜브';
-    if (coverInput && (!coverInput.value.trim() || coverInput.value.includes('img.youtube.com'))) {
-      coverInput.value = ytThumb;
-      previewMediaCoverFromUrl(ytThumb);
-    }
+  injectMediaLinkTools();
+  injectMediaChannelField();
+
+  const clean = String(url || '').trim();
+  const ytThumb = extractYoutubeThumbnail(clean);
+  if (!ytThumb) {
+    clearTimeout(mediaLinkFetchTimer);
+    setMediaLinkFetchStatus('', 'muted');
+    return;
+  }
+
+  const coverInput = document.getElementById('mediaCoverUrl');
+  const catSelect = document.getElementById('mediaInputCategory');
+  const platSelect = document.getElementById('mediaInputPlatform');
+  if (catSelect) catSelect.value = '유튜브';
+  if (platSelect) platSelect.value = '유튜브';
+  syncMediaChannelFieldVisibility();
+
+  if (coverInput && (!coverInput.value.trim() || coverInput.value.includes('img.youtube.com') || coverInput.value.includes('i.ytimg.com'))) {
+    coverInput.value = ytThumb;
+    previewMediaCoverFromUrl(ytThumb);
+  }
+
+  clearTimeout(mediaLinkFetchTimer);
+  setMediaLinkFetchStatus('⏳ 유튜브 제목·채널명 불러오는 중...', 'muted');
+  mediaLinkFetchTimer = setTimeout(() => {
+    triggerMediaYoutubeMetaFetch(clean);
+  }, 400);
+}
+
+async function triggerMediaYoutubeMetaFetch(url) {
+  const seq = ++window._mediaMetaFetchSeq;
+  const meta = await fetchYoutubeOembedMeta(url);
+  if (seq !== window._mediaMetaFetchSeq) return;
+
+  const titleEl = document.getElementById('mediaInputTitle');
+  const chanEl = document.getElementById('mediaInputChannel');
+  const coverEl = document.getElementById('mediaCoverUrl');
+
+  if (!meta) {
+    setMediaLinkFetchStatus('⚠️ 비공개·차단 영상이라 썸네일만 불러왔어요. 제목은 직접 적어주세요!', 'warn');
+    return;
+  }
+
+  const filled = [];
+  if (meta.title && titleEl && !titleEl.value.trim()) {
+    titleEl.value = meta.title;
+    filled.push('제목');
+  }
+  if (meta.author && chanEl && !chanEl.value.trim()) {
+    chanEl.value = meta.author;
+    filled.push('채널명');
+  }
+  if (meta.thumb && coverEl && (!coverEl.value.trim() || coverEl.value.includes('img.youtube.com') || coverEl.value.includes('i.ytimg.com'))) {
+    coverEl.value = meta.thumb;
+    previewMediaCoverFromUrl(meta.thumb);
+  }
+
+  if (filled.length > 0) {
+    setMediaLinkFetchStatus(`✅ ${filled.join('·')} 자동 입력 완료!`, 'ok');
+  } else {
+    setMediaLinkFetchStatus('ℹ️ 이미 입력된 제목·채널명은 유지했어요 (비우고 🔄 누르면 다시 채워요)', 'muted');
   }
 }
 
@@ -13587,16 +13851,429 @@ function previewMediaCoverFromUrl(url) {
 }
 
 // -------------------------------------------------------------------------
-// 5. 콘텐츠보관함 필터링 & 렌더링 (상태 + OTT + 태그 모아보기 지원)
+// 4-1. 콘텐츠 보관함 전용 취향 태그 멀티셀렉트 & 관리 모달 (책장과 별도 관리)
 // -------------------------------------------------------------------------
-let currentMediaTagFilter = '';
+function initMediaTagsPickerUI() {
+  const inp = document.getElementById('mediaInputTags');
+  if (!inp || inp.dataset.mlTagPickerAttached === '1') return;
+  inp.dataset.mlTagPickerAttached = '1';
+  inp.classList.add('hidden');
 
-function parseMediaTags(tagStr) {
-  if (!tagStr) return [];
-  return String(tagStr)
-    .split(/[#,\s]+/)
-    .map(t => t.trim())
-    .filter(Boolean);
+  const wrap = document.createElement('div');
+  wrap.id = 'mediaTagsPickerWrap';
+  wrap.className = 'w-full space-y-1.5';
+  wrap.innerHTML = `
+    <div class="w-full bg-white border border-stone-200 focus-within:border-indigo-400 rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-1.5 transition">
+      <div class="flex-1 min-w-0 flex flex-wrap items-center gap-1">
+        <div id="mediaSelectedTagsChips" class="flex flex-wrap items-center gap-1"></div>
+        <input type="text" id="mediaTagSearchInput"
+          onfocus="openMediaTagsDropdown()"
+          oninput="renderMediaTagsDropdownOnly()"
+          onkeydown="onMediaTagSearchKeydown(event)"
+          placeholder="태그 선택 또는 새 태그 입력 (Enter)"
+          class="flex-1 min-w-[96px] bg-transparent text-[11px] text-stone-800 placeholder:text-stone-300 px-0.5 py-0.5 focus:outline-none">
+      </div>
+      <div class="flex items-center gap-1 shrink-0">
+        <button type="button" onclick="toggleMediaTagsDropdown()" class="text-[11px] text-indigo-700 hover:bg-indigo-50 px-1 py-0.5 rounded font-bold" title="저장된 보관함 태그 펼치기">▾</button>
+        <button type="button" onclick="openMediaTagManageModal()" class="text-[11px] text-stone-400 hover:text-stone-700 px-0.5 leading-none" title="보관함 태그 관리">⚙️</button>
+      </div>
+    </div>
+    <div id="mediaTagDropdownBox" class="hidden bg-stone-50 border border-stone-200 rounded-xl p-2 space-y-1.5"></div>
+  `;
+  inp.parentElement.insertBefore(wrap, inp.nextSibling);
+  renderMediaTagsPickerUI();
+}
+
+function syncHiddenMediaTagsInput() {
+  const inp = document.getElementById('mediaInputTags');
+  if (inp) inp.value = (window.mingleMediaSelectedTags || []).join(', ');
+}
+
+function openMediaTagsDropdown() {
+  window.mingleMediaTagDropOpen = true;
+  renderMediaTagsDropdownOnly();
+}
+
+function toggleMediaTagsDropdown() {
+  window.mingleMediaTagDropOpen = !window.mingleMediaTagDropOpen;
+  renderMediaTagsDropdownOnly();
+}
+
+function renderMediaTagsPickerUI() {
+  const chipsWrap = document.getElementById('mediaSelectedTagsChips');
+  const searchEl = document.getElementById('mediaTagSearchInput');
+  const selected = window.mingleMediaSelectedTags || [];
+  if (chipsWrap) {
+    chipsWrap.innerHTML = selected.map((t, idx) => `
+      <span class="inline-flex items-center gap-1 bg-indigo-50 text-indigo-800 border border-indigo-200 px-2 py-0.5 rounded-full text-[10px] font-bold">
+        <span>#${escapeMediaHtml(t)}</span>
+        <button type="button" onclick="removeSelectedMediaTag(${idx})" class="text-indigo-500 hover:text-rose-500 leading-none">✕</button>
+      </span>
+    `).join('');
+  }
+  if (searchEl) {
+    searchEl.placeholder = selected.length === 0 ? '태그 선택 또는 새 태그 입력 (Enter)' : '+ 태그 추가';
+  }
+  syncHiddenMediaTagsInput();
+  renderMediaTagsDropdownOnly();
+}
+
+function renderMediaTagsDropdownOnly() {
+  const box = document.getElementById('mediaTagDropdownBox');
+  const searchEl = document.getElementById('mediaTagSearchInput');
+  if (!box) return;
+
+  const query = searchEl ? searchEl.value.replace(/^#/, '').trim() : '';
+  const qLower = query.toLowerCase();
+  if (!window.mingleMediaTagDropOpen && !query) {
+    box.classList.add('hidden');
+    return;
+  }
+
+  const pool = getMediaTagPool();
+  const selected = window.mingleMediaSelectedTags || [];
+  const filtered = qLower ? pool.filter(t => t.toLowerCase().includes(qLower)) : pool;
+  const exactInPool = pool.some(t => t.toLowerCase() === qLower);
+
+  const createHtml = (query && !exactInPool) ? `
+    <button type="button" onclick="addAndSelectMediaTag('${escapeMediaJs(query)}')" class="w-full text-left px-2.5 py-1.5 rounded-lg bg-indigo-100 hover:bg-indigo-200 text-indigo-950 text-[10px] font-bold transition">
+      + '#${escapeMediaHtml(query)}' 새 태그 추가 & 선택
+    </button>
+  ` : '';
+
+  const chipsHtml = filtered.length > 0 ? `
+    <div class="flex flex-wrap gap-1 max-h-28 overflow-y-auto">
+      ${filtered.map(t => {
+        const isOn = selected.includes(t);
+        return `<button type="button" onclick="toggleMediaTagSelection('${escapeMediaJs(t)}')" class="px-2 py-0.5 rounded-full text-[10px] font-bold border transition ${isOn ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-stone-600 border-stone-200 hover:bg-indigo-50 hover:text-indigo-800'}">${isOn ? '✓ ' : '#'} ${escapeMediaHtml(t)}</button>`;
+      }).join('')}
+    </div>
+  ` : (!query ? `<p class="text-[10px] text-stone-400">저장된 보관함 태그가 없어요. 입력 후 Enter를 눌러 추가해보세요!</p>` : '');
+
+  box.innerHTML = `
+    ${createHtml}
+    ${chipsHtml}
+    <div class="flex items-center justify-between text-[9px] text-stone-400 pt-0.5">
+      <span>콘텐츠 보관함 전용 태그 목록</span>
+      <button type="button" onclick="window.mingleMediaTagDropOpen=false;document.getElementById('mediaTagDropdownBox')?.classList.add('hidden');" class="text-stone-400 hover:text-stone-700 font-bold">접기 ▲</button>
+    </div>
+  `;
+  box.classList.remove('hidden');
+}
+
+function onMediaTagSearchKeydown(e) {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  addAndSelectMediaTag(e.target.value);
+}
+
+function toggleMediaTagSelection(tag) {
+  const clean = String(tag || '').replace(/^#/, '').trim();
+  if (!clean) return;
+  const list = [...(window.mingleMediaSelectedTags || [])];
+  const idx = list.indexOf(clean);
+  if (idx > -1) list.splice(idx, 1);
+  else list.push(clean);
+  window.mingleMediaSelectedTags = list;
+  renderMediaTagsPickerUI();
+}
+
+function removeSelectedMediaTag(idx) {
+  const list = [...(window.mingleMediaSelectedTags || [])];
+  list.splice(idx, 1);
+  window.mingleMediaSelectedTags = list;
+  renderMediaTagsPickerUI();
+}
+
+function addAndSelectMediaTag(rawVal) {
+  const clean = String(rawVal || '').replace(/^#/, '').trim();
+  if (!clean) return;
+
+  const pool = [...getMediaTagPool()];
+  if (!pool.includes(clean)) {
+    pool.push(clean);
+    saveMediaTagsToFirebase(pool);
+  } else if (!window.mingleMediaTagsDocExists) {
+    saveMediaTagsToFirebase(pool);
+  }
+
+  if (!window.mingleMediaSelectedTags.includes(clean)) {
+    window.mingleMediaSelectedTags = [...window.mingleMediaSelectedTags, clean];
+  }
+  const searchEl = document.getElementById('mediaTagSearchInput');
+  if (searchEl) searchEl.value = '';
+  window.mingleMediaTagDropOpen = true;
+  renderMediaTagsPickerUI();
+}
+
+function openMediaTagManageModal() {
+  subscribeMediaMetaSettings();
+  window.mingleMediaTagManageEditIdx = null;
+  let modal = document.getElementById('modalMediaTagManage');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'modalMediaTagManage';
+    document.body.appendChild(modal);
+  }
+  modal.className = 'fixed inset-0 z-[110] bg-black/45 backdrop-blur-xs flex items-center justify-center p-4';
+  modal.classList.remove('hidden');
+  renderMediaTagManageModal();
+}
+
+function closeMediaTagManageModal() {
+  window.mingleMediaTagManageEditIdx = null;
+  document.getElementById('modalMediaTagManage')?.classList.add('hidden');
+}
+
+function renderMediaTagManageModal() {
+  const modal = document.getElementById('modalMediaTagManage');
+  if (!modal || modal.classList.contains('hidden')) return;
+
+  const list = getMediaTagPool();
+  const editIdx = window.mingleMediaTagManageEditIdx;
+
+  modal.innerHTML = `
+    <div class="bg-white rounded-2xl w-full max-w-sm p-4 shadow-2xl border border-indigo-200/90 space-y-3 max-h-[84vh] flex flex-col overflow-hidden">
+      <div class="flex items-center justify-between border-b border-stone-100 pb-2.5 shrink-0">
+        <h4 class="text-xs font-bold text-stone-800">🏷️ 콘텐츠 보관함 태그 관리</h4>
+        <button type="button" onclick="closeMediaTagManageModal()" class="bg-stone-100 hover:bg-rose-100 hover:text-rose-500 text-stone-500 px-2 py-1 rounded-lg text-xs font-bold transition">✕</button>
+      </div>
+
+      <div class="flex gap-1.5 shrink-0">
+        <input type="text" id="newMediaMasterTagInput" placeholder="예: 힐링, 밥친구, 추리, 재탕" onkeydown="if(event.key==='Enter'){event.preventDefault();addMediaMasterTagItem();}" class="flex-1 bg-stone-50 border border-stone-200 rounded-xl px-3 py-1.5 text-xs focus:outline-none focus:border-indigo-400">
+        <button type="button" onclick="addMediaMasterTagItem()" class="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-xl text-xs font-bold shrink-0">추가</button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto no-scrollbar space-y-1.5">
+        ${list.length === 0
+          ? `<p class="text-[11px] text-stone-400 text-center py-6">등록된 보관함 태그가 없어요 📺</p>`
+          : list.map((tag, idx) => {
+              if (editIdx === idx) {
+                return `
+                  <div class="p-2 rounded-xl bg-indigo-50 border border-indigo-300 space-y-1.5 text-xs">
+                    <div class="flex items-center gap-1.5">
+                      <input type="text" id="editMediaTagInput_${idx}" value="${escapeMediaHtml(tag)}" onkeydown="if(event.key==='Enter'){event.preventDefault();saveEditMediaMasterTagItem(${idx});}" class="flex-1 bg-white border border-indigo-300 rounded-lg px-2 py-1 text-xs font-bold text-stone-800 focus:outline-none">
+                      <button type="button" onclick="saveEditMediaMasterTagItem(${idx})" class="bg-stone-800 text-white px-2 py-1 rounded-lg text-[10px] font-bold shrink-0">저장</button>
+                      <button type="button" onclick="cancelEditMediaMasterTagItem()" class="bg-white border border-stone-200 text-stone-500 px-2 py-1 rounded-lg text-[10px] font-bold shrink-0">취소</button>
+                    </div>
+                    <label class="flex items-center gap-1.5 text-[10px] text-indigo-900 cursor-pointer">
+                      <input type="checkbox" id="syncRenameMediaTagChk" checked class="rounded accent-indigo-600 w-3 h-3">
+                      <span>이미 등록된 작품의 태그명도 함께 변경</span>
+                    </label>
+                  </div>
+                `;
+              }
+              return `
+                <div class="flex items-center justify-between gap-2 p-2 rounded-xl bg-stone-50 border border-stone-200/70 text-xs">
+                  <span class="font-bold text-indigo-800 truncate flex-1">#${escapeMediaHtml(tag)}</span>
+                  <div class="flex items-center gap-1 shrink-0">
+                    <button type="button" onclick="moveMediaMasterTagItem(${idx}, -1)" class="text-stone-400 hover:text-stone-700 px-1 text-[10px]" title="위로">▲</button>
+                    <button type="button" onclick="moveMediaMasterTagItem(${idx}, 1)" class="text-stone-400 hover:text-stone-700 px-1 text-[10px]" title="아래로">▼</button>
+                    <button type="button" onclick="startEditMediaMasterTagItem(${idx})" class="text-stone-400 hover:text-amber-600 px-1 text-[11px]" title="수정">✏️</button>
+                    <button type="button" onclick="deleteMediaMasterTagItem(${idx})" class="text-stone-300 hover:text-rose-500 px-1 text-xs font-bold" title="삭제">✕</button>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+      </div>
+
+      <p class="text-[10px] text-stone-400 pt-1 border-t border-stone-100 leading-relaxed shrink-0">
+        💡 독서 책장 태그와 따로 관리돼요. 삭제해도 기존 작품에 붙은 태그는 유지돼요.
+      </p>
+    </div>
+  `;
+
+  if (editIdx !== null) {
+    setTimeout(() => {
+      const el = document.getElementById(`editMediaTagInput_${editIdx}`);
+      if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+    }, 20);
+  }
+}
+
+function addMediaMasterTagItem() {
+  const inp = document.getElementById('newMediaMasterTagInput');
+  const val = inp ? inp.value.replace(/^#/, '').trim() : '';
+  if (!val) return;
+  const list = [...getMediaTagPool()];
+  if (list.includes(val)) {
+    alert('이미 등록된 태그예요!');
+    return;
+  }
+  inp.value = '';
+  saveMediaTagsToFirebase([...list, val]);
+}
+
+function moveMediaMasterTagItem(idx, delta) {
+  const list = [...getMediaTagPool()];
+  const target = idx + delta;
+  if (target < 0 || target >= list.length) return;
+  const tmp = list[idx];
+  list[idx] = list[target];
+  list[target] = tmp;
+  window.mingleMediaTagManageEditIdx = null;
+  saveMediaTagsToFirebase(list);
+}
+
+function startEditMediaMasterTagItem(idx) {
+  window.mingleMediaTagManageEditIdx = idx;
+  renderMediaTagManageModal();
+}
+
+function cancelEditMediaMasterTagItem() {
+  window.mingleMediaTagManageEditIdx = null;
+  renderMediaTagManageModal();
+}
+
+function saveEditMediaMasterTagItem(idx) {
+  const inp = document.getElementById(`editMediaTagInput_${idx}`);
+  const syncChk = document.getElementById('syncRenameMediaTagChk');
+  const nextVal = inp ? inp.value.replace(/^#/, '').trim() : '';
+  if (!nextVal) {
+    alert('태그 이름을 입력해주세요!');
+    inp?.focus();
+    return;
+  }
+  const list = [...getMediaTagPool()];
+  const oldVal = list[idx];
+  if (oldVal !== nextVal && list.includes(nextVal)) {
+    alert('이미 존재하는 태그 이름이에요!');
+    return;
+  }
+
+  list[idx] = nextVal;
+  window.mingleMediaTagManageEditIdx = null;
+  if (window.currentMediaTagFilter === oldVal) window.currentMediaTagFilter = nextVal;
+  window.mingleMediaSelectedTags = window.mingleMediaSelectedTags.map(t => (t === oldVal ? nextVal : t));
+  saveMediaTagsToFirebase(list);
+  renderMediaTagsPickerUI();
+
+  if (syncChk && syncChk.checked && oldVal !== nextVal) {
+    const items = [...(window.mingleMediaList || [])];
+    let changed = false;
+    items.forEach(item => {
+      const tags = getMediaItemTags(item);
+      if (tags.includes(oldVal)) {
+        const updated = Array.from(new Set(tags.map(t => (t === oldVal ? nextVal : t))));
+        item.tags = updated.join(', ');
+        item.tagsList = updated;
+        changed = true;
+      }
+    });
+    if (changed) saveMediaListToFirebase(items);
+  }
+}
+
+function deleteMediaMasterTagItem(idx) {
+  const list = [...getMediaTagPool()];
+  const removed = list[idx];
+  if (!confirm(`'#${removed}' 태그를 목록에서 삭제할까요?\n(기존 작품의 태그는 그대로 남아 있어요.)`)) return;
+  list.splice(idx, 1);
+  if (window.currentMediaTagFilter === removed) window.currentMediaTagFilter = '';
+  window.mingleMediaTagManageEditIdx = null;
+  saveMediaTagsToFirebase(list);
+}
+
+// -------------------------------------------------------------------------
+// 4-2. 콘텐츠 보관함 나홀로 불판 연동 (공용 엔진 재사용)
+// -------------------------------------------------------------------------
+function openMediaLiveThreadForLog(mediaId, logIdx) {
+  const items = [...(window.mingleMediaList || [])];
+  const mIdx = items.findIndex(m => String(m.id) === String(mediaId));
+  if (mIdx === -1 || !Array.isArray(items[mIdx].logs) || !items[mIdx].logs[logIdx]) return;
+  const item = items[mIdx];
+  const log = item.logs[logIdx];
+
+  if (!log.id) {
+    log.id = `log_${Date.now()}_${logIdx}`;
+    saveMediaListToFirebase(items);
+  }
+
+  if (typeof openLiveThreadModal === 'function') {
+    openLiveThreadModal({
+      domain: 'media',
+      itemId: String(item.id),
+      scopeKey: String(log.id),
+      title: item.title || '콘텐츠',
+      subtitle: `📜 ${log.date || ''} · ${log.episode || '감상'}`,
+      markerType: 'media'
+    });
+  }
+}
+
+function openMediaLiveThreadAll(mediaId) {
+  const item = (window.mingleMediaList || []).find(m => String(m.id) === String(mediaId));
+  if (!item) return;
+  if (typeof openLiveThreadModal === 'function') {
+    openLiveThreadModal({
+      domain: 'media',
+      itemId: String(item.id),
+      scopeKey: 'all',
+      title: item.title || '콘텐츠',
+      subtitle: '📺 작품 전체 불판',
+      markerType: 'media'
+    });
+  }
+}
+
+// -------------------------------------------------------------------------
+// 5. 콘텐츠보관함 통합 검색 · 필터링 & 렌더링 (상태 + OTT + 태그 + 검색 동시 조합)
+// -------------------------------------------------------------------------
+function ensureMediaSearchBar() {
+  const container = document.getElementById('mediaShelfList');
+  if (!container || !container.parentElement) return;
+  if (document.getElementById('mediaSearchBarWrap')) return;
+
+  const wrap = document.createElement('div');
+  wrap.id = 'mediaSearchBarWrap';
+  wrap.className = 'mb-2 relative flex items-center';
+  wrap.innerHTML = `
+    <input type="text" id="mediaSearchInput" value="${escapeMediaHtml(window.currentMediaSearchQuery)}"
+      oninput="onMediaSearchInput(this.value)"
+      placeholder="🔍 제목, 채널명, 태그, 위시메모, 회차, 불판 댓글 검색..."
+      class="w-full bg-white border border-stone-200 rounded-xl pl-3 pr-14 py-1.5 text-[11px] text-stone-700 placeholder:text-stone-300 focus:outline-none focus:border-indigo-400">
+    <span id="mediaSearchCountHint" class="hidden absolute right-7 text-[9px] font-mono font-bold text-indigo-700 pointer-events-none"></span>
+    <button type="button" id="mediaSearchClearBtn" onclick="clearMediaSearch()" class="hidden absolute right-2 text-stone-400 hover:text-rose-500 text-xs font-bold px-1">✕</button>
+  `;
+  const tagBar = document.getElementById('mediaActiveTagBar');
+  container.parentElement.insertBefore(wrap, tagBar || container);
+}
+
+function onMediaSearchInput(val) {
+  window.currentMediaSearchQuery = val || '';
+  const clearBtn = document.getElementById('mediaSearchClearBtn');
+  if (clearBtn) clearBtn.classList.toggle('hidden', !window.currentMediaSearchQuery.trim());
+  renderMediaShelf();
+}
+
+function clearMediaSearch() {
+  window.currentMediaSearchQuery = '';
+  const inp = document.getElementById('mediaSearchInput');
+  if (inp) inp.value = '';
+  document.getElementById('mediaSearchClearBtn')?.classList.add('hidden');
+  renderMediaShelf();
+}
+
+function matchesMediaSearch(item, qLower) {
+  if (!qLower) return true;
+  const tags = getMediaItemTags(item);
+  const fields = [
+    item.title, item.category, item.platform, item.channel,
+    item.wishMemo, tags.join(' '), item.review, item.startDate, item.endDate, item.linkUrl
+  ];
+  if (fields.some(f => String(f || '').toLowerCase().includes(qLower))) return true;
+
+  if (Array.isArray(item.logs) && item.logs.some(l =>
+    String(l.date || '').toLowerCase().includes(qLower) ||
+    String(l.episode || '').toLowerCase().includes(qLower) ||
+    String(l.note || '').toLowerCase().includes(qLower) ||
+    String(l.timeRange || '').toLowerCase().includes(qLower) ||
+    String(l.linkUrl || '').toLowerCase().includes(qLower)
+  )) return true;
+
+  return typeof searchMatchesItemLiveThreads === 'function'
+    ? searchMatchesItemLiveThreads('media', item.id, qLower)
+    : false;
 }
 
 function filterMediaStatus(status) {
@@ -13620,13 +14297,13 @@ function filterMediaPlatform(platform) {
 }
 
 function filterMediaByTag(tag) {
-  currentMediaTagFilter = tag || '';
+  window.currentMediaTagFilter = tag || '';
   document.getElementById('modalMediaViewOnly')?.classList.add('hidden');
   renderMediaShelf();
 }
 
 function clearMediaTagFilter() {
-  currentMediaTagFilter = '';
+  window.currentMediaTagFilter = '';
   renderMediaShelf();
 }
 
@@ -13635,9 +14312,27 @@ function canRateMediaItem(item) {
   return item.status === 'completed' || item.status === 'stopped' || (item.status === 'watching' && item.rewatch === 'ongoing');
 }
 
+function getMediaCardSortDate(item) {
+  const dates = [];
+  const push = d => {
+    const s = String(d || '').trim().slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) dates.push(s);
+  };
+  push(item.endDate);
+  push(item.lastWatchedDate);
+  push(item.startDate);
+  if (Array.isArray(item.logs)) item.logs.forEach(l => l && push(l.date));
+  if (dates.length === 0) return '0000-00-00';
+  dates.sort((a, b) => b.localeCompare(a));
+  return dates[0];
+}
+
 function renderMediaShelf() {
   const container = document.getElementById('mediaShelfList');
   if (!container) return;
+
+  subscribeMediaMetaSettings();
+  ensureMediaSearchBar();
 
   const items = window.mingleMediaList || [];
 
@@ -13668,13 +14363,33 @@ function renderMediaShelf() {
   if (elMonth) elMonth.innerText = `${monthLogsCount}회`;
   if (elAvg) elAvg.innerText = `⭐ ${avgRating}`;
 
-  // 필터 적용 (상태 + OTT + 태그)
+  // 필터 적용 (상태 + OTT + 태그 + 통합 검색)
+  const qLower = (window.currentMediaSearchQuery || '').trim().toLowerCase();
   const filtered = items.filter(item => {
     const matchStatus = currentMediaStatusFilter === 'all' || item.status === currentMediaStatusFilter;
     const matchPlat = currentMediaPlatformFilter === 'all' || item.platform === currentMediaPlatformFilter;
-    const matchTag = !currentMediaTagFilter || parseMediaTags(item.tags).includes(currentMediaTagFilter);
-    return matchStatus && matchPlat && matchTag;
+    const matchTag = !window.currentMediaTagFilter || getMediaItemTags(item).includes(window.currentMediaTagFilter);
+    const matchSearch = matchesMediaSearch(item, qLower);
+    return matchStatus && matchPlat && matchTag && matchSearch;
   });
+
+  const statusPriority = { watching: 1, completed: 2, wish: 3, stopped: 4 };
+  const sortedFiltered = [...filtered].sort((a, b) => {
+    const pA = statusPriority[a.status] || 5;
+    const pB = statusPriority[b.status] || 5;
+    if (pA !== pB) return pA - pB;
+    return getMediaCardSortDate(b).localeCompare(getMediaCardSortDate(a));
+  });
+
+  const countHint = document.getElementById('mediaSearchCountHint');
+  if (countHint) {
+    if (qLower) {
+      countHint.innerText = `${sortedFiltered.length}편`;
+      countHint.classList.remove('hidden');
+    } else {
+      countHint.classList.add('hidden');
+    }
+  }
 
   // 🏷️ 활성 태그 필터 배너 표시/숨김
   let tagBar = document.getElementById('mediaActiveTagBar');
@@ -13684,10 +14399,10 @@ function renderMediaShelf() {
     container.parentElement.insertBefore(tagBar, container);
   }
   if (tagBar) {
-    if (currentMediaTagFilter) {
-      tagBar.className = 'flex items-center justify-between bg-indigo-50 border border-indigo-200 rounded-xl px-3 py-1.5 text-[11px]';
+    if (window.currentMediaTagFilter) {
+      tagBar.className = 'mb-2 flex items-center justify-between bg-indigo-50 border border-indigo-200 rounded-xl px-3 py-1.5 text-[11px]';
       tagBar.innerHTML = `
-        <span class="font-bold text-indigo-800">🏷️ #${currentMediaTagFilter} 모아보기 <span class="font-normal text-indigo-600">(${filtered.length}편)</span></span>
+        <span class="font-bold text-indigo-800">🏷️ #${escapeMediaHtml(window.currentMediaTagFilter)} 모아보기 <span class="font-normal text-indigo-600">(${sortedFiltered.length}편)</span></span>
         <button type="button" onclick="clearMediaTagFilter()" class="text-[10px] bg-white text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded-lg font-bold hover:bg-indigo-100">✕ 해제</button>
       `;
     } else {
@@ -13696,11 +14411,18 @@ function renderMediaShelf() {
     }
   }
 
-  if (filtered.length === 0) {
+  if (sortedFiltered.length === 0) {
+    const emptyMsg = qLower
+      ? `'${escapeMediaHtml(window.currentMediaSearchQuery)}' 검색 결과가 없어요 🔍`
+      : (window.currentMediaTagFilter ? `#${escapeMediaHtml(window.currentMediaTagFilter)} 태그가 달린 작품이 없어요 🏷️` : '등록된 콘텐츠가 없어요 📺');
+    const emptySub = qLower
+      ? '검색어를 지우거나 필터를 [전체]로 바꿔보세요!'
+      : (window.currentMediaTagFilter ? '상단 [✕ 해제]를 누르면 전체 목록으로 돌아갑니다.' : '[+ 작품 등록]을 눌러 영화·드라마·유튜브를 추가해보세요!');
+
     container.innerHTML = `
       <div class="bg-stone-50 rounded-xl p-6 text-center text-stone-400 text-xs border border-stone-200">
-        <p>${currentMediaTagFilter ? `#${currentMediaTagFilter} 태그가 달린 작품이 없어요 🏷️` : '등록된 콘텐츠가 없어요 📺'}</p>
-        <p class="text-[10px] mt-1">${currentMediaTagFilter ? '상단 [✕ 해제]를 누르면 전체 목록으로 돌아갑니다.' : '[+ 작품 등록]을 눌러 영화·드라마·유튜브를 추가해보세요!'}</p>
+        <p>${emptyMsg}</p>
+        <p class="text-[10px] mt-1">${emptySub}</p>
       </div>
     `;
     return;
@@ -13715,7 +14437,7 @@ function renderMediaShelf() {
 
   const signalIcons = { green: '🟢', yellow: '🟡', red: '🔴', none: '' };
 
-  container.innerHTML = filtered.map(item => {
+  container.innerHTML = sortedFiltered.map(item => {
     const latestLog = (item.logs && item.logs.length > 0) ? item.logs[0] : null;
     const sig = signalIcons[item.signal] || '';
     const showRating = canRateMediaItem(item);
@@ -13723,8 +14445,12 @@ function renderMediaShelf() {
     const rewatchBadge = item.rewatch === 'ongoing'
       ? `<span class="text-[9px] bg-teal-50 text-teal-700 border border-teal-200 px-1 rounded font-bold">🔄상시</span>`
       : (parseInt(item.rewatch, 10) >= 2
-        ? `<span class="text-[9px] bg-purple-50 text-purple-700 border border-purple-200 px-1 rounded font-bold">🔁${item.rewatch}회차</span>`
+        ? `<span class="text-[9px] bg-purple-50 text-purple-700 border border-purple-200 px-1 rounded font-bold">🔁${parseInt(item.rewatch, 10)}회차</span>`
         : '');
+    const liveTotal = typeof getItemTotalLiveThreadCount === 'function' ? getItemTotalLiveThreadCount('media', item.id) : 0;
+    const liveBadge = liveTotal > 0
+      ? `<span class="text-[9px] bg-orange-50 text-orange-700 border border-orange-200 px-1.5 py-0.2 rounded font-bold shrink-0">🔥${liveTotal}</span>`
+      : '';
     const isYt = isYoutubeMedia(item);
     const coverSrc = formatMediaCoverUrl(item.cover);
 
@@ -13739,29 +14465,30 @@ function renderMediaShelf() {
       dateText = latestLog.date;
     }
 
-    const tags = parseMediaTags(item.tags);
+    const tags = getMediaItemTags(item);
     const tagsInlineHtml = tags.length > 0
-      ? `<div class="flex flex-wrap gap-1 mt-0.5">${tags.map(t => `<button type="button" onclick="event.stopPropagation(); filterMediaByTag('${t.replace(/'/g, "\\'")}')" class="text-[9px] text-indigo-600 bg-indigo-50/70 hover:bg-indigo-100 px-1.5 py-0.2 rounded font-bold transition">#${t}</button>`).join('')}</div>`
+      ? `<div class="flex flex-wrap gap-1 mt-0.5">${tags.map(t => `<button type="button" onclick="event.stopPropagation(); filterMediaByTag('${escapeMediaJs(t)}')" class="text-[9px] text-indigo-600 bg-indigo-50/70 hover:bg-indigo-100 px-1.5 py-0.2 rounded font-bold transition">#${escapeMediaHtml(t)}</button>`).join('')}</div>`
       : '';
 
     return `
-      <div onclick="openMediaViewModal('${item.id}')" class="p-3 bg-white rounded-xl border border-stone-200 shadow-2xs hover:border-indigo-300 transition-all cursor-pointer flex items-center gap-3">
+      <div onclick="openMediaViewModal('${escapeMediaJs(item.id)}')" class="p-3 bg-white rounded-xl border border-stone-200 shadow-2xs hover:border-indigo-300 transition-all cursor-pointer flex items-center gap-3">
         <div class="w-16 h-16 rounded-lg border border-stone-200 bg-stone-100 shrink-0 overflow-hidden relative flex items-center justify-center">
           ${coverSrc
-            ? `<img src="${coverSrc}" class="absolute inset-0 w-full h-full object-cover blur-[3px] opacity-35 scale-110 pointer-events-none" onerror="this.style.display='none'">
-               <img src="${coverSrc}" class="relative z-10 w-full h-full object-contain" onerror="this.style.display='none'">`
+            ? `<img src="${escapeMediaHtml(coverSrc)}" class="absolute inset-0 w-full h-full object-cover blur-[3px] opacity-35 scale-110 pointer-events-none" onerror="this.style.display='none'">
+               <img src="${escapeMediaHtml(coverSrc)}" class="relative z-10 w-full h-full object-contain" onerror="this.style.display='none'">`
             : `<span class="text-lg">${isYt ? '▶️' : '🎬'}</span>`}
         </div>
         <div class="flex-1 min-w-0 flex flex-col justify-between gap-1">
           <div class="flex items-center justify-between gap-1">
-            <h4 class="font-bold text-xs text-stone-800 truncate">${sig ? sig + ' ' : ''}${item.title}</h4>
-            ${statusBadges[item.status] || ''}
+            <h4 class="font-bold text-xs text-stone-800 truncate">${sig ? sig + ' ' : ''}${escapeMediaHtml(item.title)}</h4>
+            <div class="flex items-center gap-1 shrink-0">${liveBadge}${statusBadges[item.status] || ''}</div>
           </div>
           <div class="flex items-center gap-1 flex-wrap text-[10px] text-stone-500">
-            <span class="bg-stone-100 px-1.5 py-0.2 rounded font-medium">${item.category || '드라마'}</span>
-            <span class="bg-indigo-50/70 text-indigo-700 px-1.5 py-0.2 rounded font-semibold">${item.platform || 'OTT'}</span>
+            <span class="bg-stone-100 px-1.5 py-0.2 rounded font-medium">${escapeMediaHtml(item.category || '드라마')}</span>
+            <span class="bg-indigo-50/70 text-indigo-700 px-1.5 py-0.2 rounded font-semibold">${escapeMediaHtml(item.platform || 'OTT')}</span>
+            ${item.channel ? `<span class="text-rose-700 bg-rose-50/80 px-1.5 py-0.2 rounded font-medium truncate max-w-[100px]">${escapeMediaHtml(item.channel)}</span>` : ''}
             ${rewatchBadge}
-            ${dateText ? `<span class="text-[9px] text-stone-400 font-mono ml-0.5">📅 ${dateText}</span>` : ''}
+            ${dateText ? `<span class="text-[9px] text-stone-400 font-mono ml-0.5">📅 ${escapeMediaHtml(dateText)}</span>` : ''}
           </div>
           ${tagsInlineHtml}
           <div class="flex items-center justify-between text-[10px]">
@@ -13771,8 +14498,8 @@ function renderMediaShelf() {
                 : ''}
             </span>
             ${latestLog
-              ? `<span class="text-indigo-700 bg-indigo-50 px-1.5 py-0.2 rounded font-semibold truncate max-w-[115px]">최근: ${latestLog.episode}</span>`
-              : (item.wishMemo ? `<span class="text-stone-400 truncate max-w-[115px]">💡 ${item.wishMemo}</span>` : '')}
+              ? `<span class="text-indigo-700 bg-indigo-50 px-1.5 py-0.2 rounded font-semibold truncate max-w-[115px]">최근: ${escapeMediaHtml(latestLog.episode)}</span>`
+              : (item.wishMemo ? `<span class="text-stone-400 truncate max-w-[115px]">💡 ${escapeMediaHtml(item.wishMemo)}</span>` : '')}
           </div>
         </div>
       </div>
@@ -13781,15 +14508,35 @@ function renderMediaShelf() {
 }
 
 // -------------------------------------------------------------------------
-// 6. 콘텐츠보관함 등록/수정 모달 제어
+// 6. 콘텐츠보관함 등록/수정 모달 제어 (중복 정리 · 채널명 · 태그 멀티셀렉트 · 회차 링크)
 // -------------------------------------------------------------------------
 function openMediaModal(editId = null) {
   const modal = document.getElementById('mediaDetailModal');
   if (!modal) return;
 
+  subscribeMediaMetaSettings();
+  injectMediaLinkTools();
+  injectMediaChannelField();
+  initMediaTagsPickerUI();
+  setMediaLinkFetchStatus('', 'muted');
+
   document.getElementById('mediaEditId').value = editId || '';
   const logsContainer = document.getElementById('mediaLogsEditContainer');
   if (logsContainer) logsContainer.innerHTML = '';
+
+  const setRewatchSelectValue = (val) => {
+    const sel = document.getElementById('mediaInputRewatch');
+    if (!sel) return;
+    const target = String(val || '1');
+    if (!Array.from(sel.options).some(o => o.value === target)) {
+      const opt = document.createElement('option');
+      opt.value = target;
+      opt.textContent = target;
+      opt.dataset.isDynamicN = '1';
+      sel.appendChild(opt);
+    }
+    sel.value = target;
+  };
 
   if (editId) {
     const item = (window.mingleMediaList || []).find(m => String(m.id) === String(editId));
@@ -13801,18 +14548,25 @@ function openMediaModal(editId = null) {
     document.getElementById('mediaInputTitle').value = item.title || '';
     document.getElementById('mediaLinkUrl').value = item.linkUrl || '';
     document.getElementById('mediaCoverUrl').value = item.cover || '';
-    previewMediaCoverFromUrl(item.cover || '');
-
     document.getElementById('mediaInputCategory').value = item.category || '드라마';
     document.getElementById('mediaInputPlatform').value = item.platform || '넷플릭스';
+    if (document.getElementById('mediaInputChannel')) document.getElementById('mediaInputChannel').value = item.channel || '';
+    syncMediaChannelFieldVisibility();
+    previewMediaCoverFromUrl(item.cover || '');
+
     document.getElementById('mediaInputStatus').value = item.status || 'watching';
-    document.getElementById('mediaInputRewatch').value = String(item.rewatch || '1');
+    setRewatchSelectValue(item.rewatch || '1');
     document.getElementById('mediaInputStartDate').value = item.startDate || '';
     document.getElementById('mediaInputEndDate').value = item.endDate || '';
     document.getElementById('mediaInputSignal').value = item.signal || 'none';
     document.getElementById('mediaInputRating').value = canRateMediaItem(item) ? String(item.rating ?? '0') : '0';
     document.getElementById('mediaInputWishMemo').value = item.wishMemo || '';
-    document.getElementById('mediaInputTags').value = item.tags || '';
+
+    window.mingleMediaSelectedTags = getMediaItemTags(item);
+    window.mingleMediaTagDropOpen = false;
+    const tagSearch = document.getElementById('mediaTagSearchInput');
+    if (tagSearch) tagSearch.value = '';
+    renderMediaTagsPickerUI();
 
     const revEl = document.getElementById('mediaInputReview');
     revEl.value = item.review || '';
@@ -13828,18 +14582,26 @@ function openMediaModal(editId = null) {
     document.getElementById('mediaInputTitle').value = '';
     document.getElementById('mediaLinkUrl').value = '';
     document.getElementById('mediaCoverUrl').value = '';
-    previewMediaCoverFromUrl('');
-
     document.getElementById('mediaInputCategory').value = '드라마';
     document.getElementById('mediaInputPlatform').value = '넷플릭스';
+    if (document.getElementById('mediaInputChannel')) document.getElementById('mediaInputChannel').value = '';
+    syncMediaChannelFieldVisibility();
+    previewMediaCoverFromUrl('');
+
     document.getElementById('mediaInputStatus').value = 'wish';
-    document.getElementById('mediaInputRewatch').value = '1';
+    setRewatchSelectValue('1');
     document.getElementById('mediaInputStartDate').value = '';
     document.getElementById('mediaInputEndDate').value = '';
     document.getElementById('mediaInputSignal').value = 'none';
     document.getElementById('mediaInputRating').value = '0';
     document.getElementById('mediaInputWishMemo').value = '';
-    document.getElementById('mediaInputTags').value = '';
+
+    window.mingleMediaSelectedTags = [];
+    window.mingleMediaTagDropOpen = false;
+    const tagSearch = document.getElementById('mediaTagSearchInput');
+    if (tagSearch) tagSearch.value = '';
+    renderMediaTagsPickerUI();
+
     document.getElementById('mediaInputReview').value = '';
   }
 
@@ -13847,6 +14609,9 @@ function openMediaModal(editId = null) {
 }
 
 function closeMediaDetailModal() {
+  clearTimeout(mediaLinkFetchTimer);
+  window.mingleMediaTagDropOpen = false;
+  document.getElementById('mediaTagDropdownBox')?.classList.add('hidden');
   document.getElementById('mediaDetailModal')?.classList.add('hidden');
 }
 
@@ -13857,16 +14622,18 @@ function addMediaEditLogField(logObj = {}) {
   row.className = 'media-edit-log-row p-2 bg-white border border-indigo-200/80 rounded-lg space-y-1.5';
   const logId = logObj.id || ('log_' + Date.now() + '_' + Math.floor(Math.random() * 1000));
   row.innerHTML = `
-    <input type="hidden" class="edit-log-id" value="${logId}">
+    <input type="hidden" class="edit-log-id" value="${escapeMediaHtml(logId)}">
+    <input type="hidden" class="edit-log-cover" value="${escapeMediaHtml(logObj.cover || '')}">
     <div class="flex gap-1 items-center">
-      <input type="date" value="${logObj.date || currentDate}" class="edit-log-date bg-stone-50 border border-stone-200 rounded px-1.5 py-0.5 text-[10px] font-mono">
-      <input type="text" value="${(logObj.episode || '').replace(/"/g, '&quot;')}" placeholder="회차 (예: 3화)" class="edit-log-ep flex-1 min-w-0 bg-stone-50 border border-stone-200 rounded px-2 py-0.5 text-[11px] font-bold">
+      <input type="date" value="${escapeMediaHtml(logObj.date || currentDate)}" class="edit-log-date bg-stone-50 border border-stone-200 rounded px-1.5 py-0.5 text-[10px] font-mono">
+      <input type="text" value="${escapeMediaHtml(logObj.episode || '')}" placeholder="회차/영상명 (예: 3화)" class="edit-log-ep flex-1 min-w-0 bg-stone-50 border border-stone-200 rounded px-2 py-0.5 text-[11px] font-bold">
       <button type="button" onclick="this.closest('.media-edit-log-row').remove()" class="text-stone-300 hover:text-rose-500 text-xs px-1">✕</button>
     </div>
     <div class="flex gap-1 items-center">
-      <input type="text" value="${(logObj.timeRange || '').replace(/"/g, '&quot;')}" placeholder="시간(선택)" class="edit-log-time w-20 bg-stone-50 border border-stone-200 rounded px-1.5 py-0.5 text-[10px] font-mono">
-      <input type="text" value="${(logObj.note || '').replace(/"/g, '&quot;')}" placeholder="이번 회차 감상 메모..." class="edit-log-note flex-1 min-w-0 bg-stone-50 border border-stone-200 rounded px-2 py-0.5 text-[11px]">
+      <input type="text" value="${escapeMediaHtml(logObj.timeRange || '')}" placeholder="시간(선택)" class="edit-log-time w-20 bg-stone-50 border border-stone-200 rounded px-1.5 py-0.5 text-[10px] font-mono">
+      <input type="text" value="${escapeMediaHtml(logObj.note || '')}" placeholder="이번 회차 감상 메모..." class="edit-log-note flex-1 min-w-0 bg-stone-50 border border-stone-200 rounded px-2 py-0.5 text-[11px]">
     </div>
+    <input type="url" value="${escapeMediaHtml(logObj.linkUrl || '')}" placeholder="회차 영상 링크 (선택 · 유튜브 썸네일 자동)" class="edit-log-link w-full bg-stone-50 border border-stone-200 rounded px-2 py-0.5 text-[10px] text-stone-600 focus:outline-none">
   `;
   container.appendChild(row);
 }
@@ -13885,8 +14652,14 @@ function saveMediaMaster() {
     const episode = row.querySelector('.edit-log-ep')?.value.trim() || '';
     const timeRange = row.querySelector('.edit-log-time')?.value.trim() || '';
     const note = row.querySelector('.edit-log-note')?.value.trim() || '';
-    if (episode || note) {
-      logs.push({ id, date, episode: episode || '감상', timeRange, note });
+    const linkUrl = row.querySelector('.edit-log-link')?.value.trim() || '';
+    let logCover = row.querySelector('.edit-log-cover')?.value.trim() || '';
+    if (linkUrl && (!logCover || logCover.includes('img.youtube.com'))) {
+      const yt = extractYoutubeThumbnail(linkUrl);
+      if (yt) logCover = yt;
+    }
+    if (episode || note || linkUrl) {
+      logs.push({ id, date, episode: episode || '감상', timeRange, note, linkUrl, cover: logCover });
     }
   });
 
@@ -13899,6 +14672,8 @@ function saveMediaMaster() {
   const rawRating = document.getElementById('mediaInputRating').value;
   const finalRating = canRateMediaItem({ status: statusVal, rewatch: rewatchVal }) ? rawRating : '0';
 
+  syncHiddenMediaTagsInput();
+  const finalTagsList = [...(window.mingleMediaSelectedTags || [])];
   const editId = document.getElementById('mediaEditId').value;
   const items = [...(window.mingleMediaList || [])];
 
@@ -13908,6 +14683,7 @@ function saveMediaMaster() {
     cover,
     category: document.getElementById('mediaInputCategory').value,
     platform: document.getElementById('mediaInputPlatform').value,
+    channel: document.getElementById('mediaInputChannel')?.value.trim() || '',
     status: statusVal,
     rewatch: rewatchVal,
     startDate: document.getElementById('mediaInputStartDate').value,
@@ -13915,7 +14691,8 @@ function saveMediaMaster() {
     signal: document.getElementById('mediaInputSignal').value,
     rating: finalRating,
     wishMemo: document.getElementById('mediaInputWishMemo').value.trim(),
-    tags: document.getElementById('mediaInputTags').value.trim(),
+    tags: finalTagsList.join(', '),
+    tagsList: finalTagsList,
     review: document.getElementById('mediaInputReview').value.trim(),
     logs
   };
@@ -13939,10 +14716,24 @@ function saveMediaMaster() {
 function deleteCurrentMedia() {
   const editId = document.getElementById('mediaEditId').value;
   if (!editId) return;
-  if (!confirm('이 작품을 콘텐츠 보관함에서 삭제할까요?')) return;
+  const threadCnt = typeof getItemTotalLiveThreadCount === 'function' ? getItemTotalLiveThreadCount('media', editId) : 0;
+  const msg = threadCnt > 0
+    ? `이 작품을 콘텐츠 보관함에서 삭제할까요?\n(연결된 불판 댓글 ${threadCnt}개도 함께 삭제돼요.)`
+    : '이 작품을 콘텐츠 보관함에서 삭제할까요?';
+  if (!confirm(msg)) return;
 
   const items = (window.mingleMediaList || []).filter(m => String(m.id) !== String(editId));
   saveMediaListToFirebase(items);
+
+  if (db && window.mingleLiveThreadsCache) {
+    Object.keys(window.mingleLiveThreadsCache).forEach(docId => {
+      const doc = window.mingleLiveThreadsCache[docId];
+      if (doc && doc.domain === 'media' && String(doc.itemId) === String(editId)) {
+        delete window.mingleLiveThreadsCache[docId];
+        db.collection('mingle_live_threads').doc(docId).delete().catch(console.error);
+      }
+    });
+  }
   closeMediaDetailModal();
 }
 
@@ -13956,16 +14747,74 @@ function saveMediaListToFirebase(items) {
 }
 
 // -------------------------------------------------------------------------
-// 7. 콘텐츠보관함: 감상 전용 모달
+// 7. 콘텐츠보관함: 감상 전용 모달 (전체/회차별 불판 + 회차별 유튜브 링크·썸네일)
 // -------------------------------------------------------------------------
 function toggleMediaQuickLogForm() {
   const form = document.getElementById('mediaQuickLogForm');
   if (form) form.classList.toggle('hidden');
 }
 
+function onMediaQuickLogLinkInput(url) {
+  const clean = String(url || '').trim();
+  const coverHidden = document.getElementById('mediaLogCoverUrl');
+  const prevBox = document.getElementById('mediaQuickLogThumbPreview');
+  const prevImg = document.getElementById('mediaQuickLogThumbImg');
+  const updateWrap = document.getElementById('mediaQuickLogUpdateCoverWrap');
+  const statusEl = document.getElementById('mediaQuickLogFetchStatus');
+
+  const ytThumb = extractYoutubeThumbnail(clean);
+  if (!ytThumb) {
+    clearTimeout(mediaQuickLogFetchTimer);
+    window._mediaQuickLogLastAuthor = '';
+    if (coverHidden) coverHidden.value = '';
+    if (prevBox) prevBox.classList.add('hidden');
+    if (updateWrap) updateWrap.classList.add('hidden');
+    if (statusEl) { statusEl.className = 'hidden'; statusEl.innerText = ''; }
+    return;
+  }
+
+  if (coverHidden) coverHidden.value = ytThumb;
+  if (prevImg) prevImg.src = ytThumb;
+  if (prevBox) prevBox.classList.remove('hidden');
+  if (updateWrap) updateWrap.classList.remove('hidden');
+  if (statusEl) {
+    statusEl.className = 'text-[9px] text-stone-400';
+    statusEl.innerText = '⏳ 회차 제목 불러오는 중...';
+  }
+
+  clearTimeout(mediaQuickLogFetchTimer);
+  mediaQuickLogFetchTimer = setTimeout(async () => {
+    const seq = ++window._mediaQuickLogFetchSeq;
+    const meta = await fetchYoutubeOembedMeta(clean);
+    if (seq !== window._mediaQuickLogFetchSeq) return;
+    if (!meta) {
+      if (statusEl) {
+        statusEl.className = 'text-[9px] text-amber-700';
+        statusEl.innerText = '⚠️ 썸네일만 불러왔어요. 회차 제목을 직접 입력해주세요!';
+      }
+      return;
+    }
+    window._mediaQuickLogLastAuthor = meta.author || '';
+    const epInp = document.getElementById('mediaLogEpisode');
+    if (meta.title && epInp && !epInp.value.trim()) {
+      epInp.value = meta.title;
+      if (statusEl) {
+        statusEl.className = 'text-[9px] text-emerald-700';
+        statusEl.innerText = '✅ 영상 제목 자동 입력 완료!';
+      }
+    } else if (statusEl) {
+      statusEl.className = 'text-[9px] text-stone-400';
+      statusEl.innerText = 'ℹ️ 기존 회차명 유지됨';
+    }
+  }, 400);
+}
+
 function openMediaViewModal(id) {
   const item = (window.mingleMediaList || []).find(m => String(m.id) === String(id));
   if (!item) return;
+
+  subscribeMediaMetaSettings();
+  window._mediaQuickLogLastAuthor = '';
 
   let modalEl = document.getElementById('modalMediaViewOnly');
   if (!modalEl) {
@@ -13990,69 +14839,93 @@ function openMediaViewModal(id) {
   const rewatchTag = item.rewatch === 'ongoing'
     ? `<span class="bg-teal-50 text-teal-700 px-1.5 py-0.5 rounded text-[10px] font-bold">🔄 상시 시청</span>`
     : (parseInt(item.rewatch, 10) >= 2
-      ? `<span class="bg-purple-50 text-purple-700 px-1.5 py-0.5 rounded text-[10px] font-bold">🔁${item.rewatch}회차</span>`
+      ? `<span class="bg-purple-50 text-purple-700 px-1.5 py-0.5 rounded text-[10px] font-bold">🔁${parseInt(item.rewatch, 10)}회차</span>`
       : '');
 
+  const fullDocId = typeof getLiveThreadDocId === 'function' ? getLiveThreadDocId('media', item.id, 'all') : '';
+  const fullCnt = typeof getLiveThreadComments === 'function' ? getLiveThreadComments('media', item.id, 'all').length : 0;
+
   const logs = item.logs || [];
-  const logsHtml = logs.length > 0 ? logs.map((l, idx) => `
-    <div class="p-2.5 bg-white rounded-xl border border-indigo-100/80 space-y-1">
-      <div class="flex items-center justify-between text-[10px]">
-        <div class="flex items-center gap-1.5">
-          <span class="font-mono text-stone-400">${l.date}</span>
-          <span class="font-bold text-indigo-800 bg-indigo-50 px-1.5 py-0.2 rounded">${l.episode}</span>
-          ${l.timeRange ? `<span class="text-stone-400 font-mono">⏱️ ${l.timeRange}</span>` : ''}
+  const logsHtml = logs.length > 0 ? logs.map((l, idx) => {
+    const scopeKey = l.id ? String(l.id) : '';
+    const logDocId = (scopeKey && typeof getLiveThreadDocId === 'function') ? getLiveThreadDocId('media', item.id, scopeKey) : '';
+    const logCnt = (scopeKey && typeof getLiveThreadComments === 'function') ? getLiveThreadComments('media', item.id, scopeKey).length : 0;
+    const epHref = safeMediaHref(l.linkUrl);
+    const epCover = formatMediaCoverUrl(l.cover || extractYoutubeThumbnail(l.linkUrl || ''));
+    return `
+      <div class="p-2.5 bg-white rounded-xl border border-indigo-100/80 space-y-1.5">
+        <div class="flex items-center justify-between gap-1 text-[10px]">
+          <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
+            <span class="font-mono text-stone-400 shrink-0">${escapeMediaHtml(l.date)}</span>
+            <span class="font-bold text-indigo-800 bg-indigo-50 px-1.5 py-0.2 rounded break-words">${escapeMediaHtml(l.episode)}</span>
+            ${l.timeRange ? `<span class="text-stone-400 font-mono">⏱️ ${escapeMediaHtml(l.timeRange)}</span>` : ''}
+          </div>
+          <div class="flex items-center gap-1 shrink-0">
+            <button type="button" onclick="openMediaLiveThreadForLog('${escapeMediaJs(item.id)}', ${idx})" class="bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 px-1.5 py-0.5 rounded-md text-[9px] font-bold transition">
+              🔥 불판<span ${logDocId ? `data-lt-count-doc="${escapeMediaHtml(logDocId)}" data-lt-mode="chip"` : ''}>${logCnt > 0 ? `(${logCnt})` : ''}</span>
+            </button>
+            <button type="button" onclick="deleteMediaEpisodeLog('${escapeMediaJs(item.id)}', ${idx})" class="text-stone-300 hover:text-rose-500 text-xs px-0.5">✕</button>
+          </div>
         </div>
-        <button type="button" onclick="deleteMediaEpisodeLog('${item.id}', ${idx})" class="text-stone-300 hover:text-rose-500 text-xs">✕</button>
+        ${(epCover || epHref) ? `
+          <div class="flex items-center gap-2 bg-stone-50 border border-stone-200/70 rounded-lg p-1.5">
+            ${epCover ? `<img src="${escapeMediaHtml(epCover)}" class="w-20 aspect-video object-cover rounded border border-stone-200 shrink-0" onerror="this.style.display='none'">` : ''}
+            ${epHref ? `<a href="${escapeMediaHtml(epHref)}" target="_blank" rel="noopener noreferrer" class="text-[10px] font-bold text-indigo-700 hover:underline truncate flex-1">🔗 영상 보기 ↗</a>` : ''}
+          </div>
+        ` : ''}
+        ${l.note ? `<p class="text-[11px] text-stone-700 leading-relaxed whitespace-pre-wrap">${escapeMediaHtml(l.note)}</p>` : ''}
       </div>
-      ${l.note ? `<p class="text-[11px] text-stone-700 leading-relaxed whitespace-pre-wrap">${l.note}</p>` : ''}
-    </div>
-  `).join('') : '<p class="text-[11px] text-stone-400 py-3 text-center">아직 기록된 회차별 감상이 없어요 🎬</p>';
+    `;
+  }).join('') : '<p class="text-[11px] text-stone-400 py-3 text-center">아직 기록된 회차별 감상이 없어요 🎬</p>';
 
   const ratingVal = canRateMediaItem(item) ? (parseFloat(item.rating) || 0) : 0;
   const isYt = isYoutubeMedia(item);
   const coverSrc = formatMediaCoverUrl(item.cover);
-  const tags = parseMediaTags(item.tags);
+  const mainHref = safeMediaHref(item.linkUrl);
+  const tags = getMediaItemTags(item);
 
   const headerHtml = isYt ? `
       <div class="pt-8 pb-3 border-b border-stone-100 space-y-2.5">
         ${coverSrc ? `
           <div class="w-full aspect-video rounded-xl border border-stone-200 shadow-xs overflow-hidden bg-stone-100">
-            <img src="${coverSrc}" class="w-full h-full object-cover">
+            <img src="${escapeMediaHtml(coverSrc)}" class="w-full h-full object-cover">
           </div>
         ` : ''}
         <div class="space-y-1.5">
           <div class="flex flex-wrap gap-1">
             ${statusBadges[item.status] || ''}
             ${signalMap[item.signal] || ''}
-            <span class="bg-stone-100 text-stone-600 px-1.5 py-0.5 rounded text-[10px] font-medium">${item.category}</span>
-            <span class="bg-rose-50 text-rose-700 px-1.5 py-0.5 rounded text-[10px] font-bold">${item.platform}</span>
+            <span class="bg-stone-100 text-stone-600 px-1.5 py-0.5 rounded text-[10px] font-medium">${escapeMediaHtml(item.category)}</span>
+            <span class="bg-rose-50 text-rose-700 px-1.5 py-0.5 rounded text-[10px] font-bold">${escapeMediaHtml(item.platform)}</span>
+            ${item.channel ? `<span class="bg-white text-rose-700 border border-rose-200 px-1.5 py-0.5 rounded text-[10px] font-bold">${escapeMediaHtml(item.channel)}</span>` : ''}
             ${rewatchTag}
           </div>
-          <h4 class="font-bold text-sm text-stone-800 leading-snug break-words">${item.title}</h4>
+          <h4 class="font-bold text-sm text-stone-800 leading-snug break-words">${escapeMediaHtml(item.title)}</h4>
           <div class="flex items-center justify-between pt-0.5">
             <div>${ratingVal > 0 ? `<span class="text-[11px] text-amber-500 font-bold">${getRatingStars(ratingVal)} <span class="text-stone-400">${ratingVal.toFixed(1)}</span></span>` : ''}</div>
-            ${item.linkUrl ? `<a href="${item.linkUrl}" target="_blank" rel="noopener noreferrer" class="inline-block text-[10px] bg-stone-800 text-white px-2.5 py-1 rounded-lg font-bold hover:bg-stone-900">🔗 보러가기 ↗</a>` : ''}
+            ${mainHref ? `<a href="${escapeMediaHtml(mainHref)}" target="_blank" rel="noopener noreferrer" class="inline-block text-[10px] bg-stone-800 text-white px-2.5 py-1 rounded-lg font-bold hover:bg-stone-900">🔗 보러가기 ↗</a>` : ''}
           </div>
         </div>
       </div>
   ` : `
       <div class="flex gap-3.5 items-start pt-8 pb-3 border-b border-stone-100">
         <div class="w-20 h-28 rounded-lg border border-stone-200 shadow-sm shrink-0 overflow-hidden bg-stone-100 flex items-center justify-center">
-          ${coverSrc ? `<img src="${coverSrc}" class="w-full h-full object-cover">` : `<span class="text-2xl">🎬</span>`}
+          ${coverSrc ? `<img src="${escapeMediaHtml(coverSrc)}" class="w-full h-full object-cover">` : `<span class="text-2xl">🎬</span>`}
         </div>
         <div class="flex-1 space-y-1.5 min-w-0">
           <div class="flex flex-wrap gap-1">
             ${statusBadges[item.status] || ''}
             ${signalMap[item.signal] || ''}
           </div>
-          <h4 class="font-bold text-sm text-stone-800 leading-snug break-words">${item.title}</h4>
+          <h4 class="font-bold text-sm text-stone-800 leading-snug break-words">${escapeMediaHtml(item.title)}</h4>
           <div class="flex items-center gap-1 flex-wrap text-[10px] text-stone-500">
-            <span class="bg-stone-100 px-1.5 py-0.5 rounded font-medium">${item.category}</span>
-            <span class="bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded font-bold">${item.platform}</span>
+            <span class="bg-stone-100 px-1.5 py-0.5 rounded font-medium">${escapeMediaHtml(item.category)}</span>
+            <span class="bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded font-bold">${escapeMediaHtml(item.platform)}</span>
+            ${item.channel ? `<span class="bg-rose-50 text-rose-700 px-1.5 py-0.5 rounded font-bold">${escapeMediaHtml(item.channel)}</span>` : ''}
             ${rewatchTag}
           </div>
           ${ratingVal > 0 ? `<div class="text-[11px] text-amber-500 font-bold">${getRatingStars(ratingVal)} <span class="text-stone-400">${ratingVal.toFixed(1)}</span></div>` : ''}
-          ${item.linkUrl ? `<a href="${item.linkUrl}" target="_blank" rel="noopener noreferrer" class="inline-block text-[10px] bg-stone-800 text-white px-2.5 py-1 rounded-lg font-bold mt-1 hover:bg-stone-900">🔗 보러가기 ↗</a>` : ''}
+          ${mainHref ? `<a href="${escapeMediaHtml(mainHref)}" target="_blank" rel="noopener noreferrer" class="inline-block text-[10px] bg-stone-800 text-white px-2.5 py-1 rounded-lg font-bold mt-1 hover:bg-stone-900">🔗 보러가기 ↗</a>` : ''}
         </div>
       </div>
   `;
@@ -14061,21 +14934,27 @@ function openMediaViewModal(id) {
   modalEl.innerHTML = `
     <div class="bg-white rounded-2xl p-5 max-w-sm w-full shadow-xl max-h-[88vh] overflow-y-auto no-scrollbar flex flex-col relative space-y-3.5">
       <div class="absolute top-4 right-4 flex gap-1.5">
-        <button type="button" onclick="openMediaEditFromView('${item.id}')" class="bg-stone-100 hover:bg-stone-200 text-stone-600 px-2 py-1.5 rounded-lg text-[10px] font-bold transition">✏️ 수정</button>
+        <button type="button" onclick="openMediaEditFromView('${escapeMediaJs(item.id)}')" class="bg-stone-100 hover:bg-stone-200 text-stone-600 px-2 py-1.5 rounded-lg text-[10px] font-bold transition">✏️ 수정</button>
         <button type="button" onclick="document.getElementById('modalMediaViewOnly').classList.add('hidden')" class="bg-stone-100 hover:bg-rose-100 hover:text-rose-500 text-stone-500 px-2 py-1.5 rounded-lg text-[10px] font-bold transition">✕ 닫기</button>
       </div>
 
       ${headerHtml}
 
+      <!-- 🔥 작품 전체 나홀로 불판 버튼 -->
+      <button type="button" onclick="openMediaLiveThreadAll('${escapeMediaJs(item.id)}')" class="w-full py-2 px-3 rounded-xl bg-orange-50 hover:bg-orange-100 border border-orange-200 text-orange-800 flex items-center justify-between text-[11px] font-bold transition shadow-2xs">
+        <span>🔥 이 작품의 나홀로 불판</span>
+        <span data-lt-count-doc="${escapeMediaHtml(fullDocId)}" data-lt-mode="full" class="text-[10px] bg-white text-orange-700 border border-orange-200 px-2 py-0.5 rounded-full font-mono">${fullCnt > 0 ? `${fullCnt}개` : '시작하기'}</span>
+      </button>
+
       ${item.wishMemo || tags.length > 0 || item.review ? `
         <div class="bg-stone-50 border border-stone-100 p-3 rounded-xl space-y-2 text-xs">
-          ${item.wishMemo ? `<p class="text-[11px] text-stone-600 font-medium">💡 ${item.wishMemo}</p>` : ''}
+          ${item.wishMemo ? `<p class="text-[11px] text-stone-600 font-medium">💡 ${escapeMediaHtml(item.wishMemo)}</p>` : ''}
           ${tags.length > 0 ? `
             <div class="flex flex-wrap gap-1.5">
-              ${tags.map(t => `<button type="button" onclick="filterMediaByTag('${t.replace(/'/g, "\\'")}')" class="text-[10px] bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/80 px-2 py-0.5 rounded-full font-bold transition">#${t}</button>`).join('')}
+              ${tags.map(t => `<button type="button" onclick="filterMediaByTag('${escapeMediaJs(t)}')" class="text-[10px] bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/80 px-2 py-0.5 rounded-full font-bold transition">#${escapeMediaHtml(t)}</button>`).join('')}
             </div>
           ` : ''}
-          ${item.review ? `<p class="text-[11px] text-stone-700 leading-relaxed whitespace-pre-wrap pt-1.5 border-t border-stone-200/60">${item.review}</p>` : ''}
+          ${item.review ? `<p class="text-[11px] text-stone-700 leading-relaxed whitespace-pre-wrap pt-1.5 border-t border-stone-200/60">${escapeMediaHtml(item.review)}</p>` : ''}
         </div>
       ` : ''}
 
@@ -14088,342 +14967,19 @@ function openMediaViewModal(id) {
         <div id="mediaQuickLogForm" class="hidden bg-indigo-50/60 border border-indigo-100 p-3 rounded-xl space-y-2 text-xs">
           <div class="grid grid-cols-2 gap-1.5">
             <input type="date" id="mediaLogDate" value="${currentDate}" class="bg-white border border-indigo-200/80 rounded-lg px-2 py-1 text-[11px]">
-            <input type="text" id="mediaLogEpisode" placeholder="회차/분량 (예: 731화)" class="bg-white border border-indigo-200/80 rounded-lg px-2 py-1 text-[11px]">
+            <input type="text" id="mediaLogEpisode" placeholder="회차/영상 제목 (예: 731화)" class="bg-white border border-indigo-200/80 rounded-lg px-2 py-1 text-[11px]">
           </div>
-          <div class="flex items-center gap-1.5 text-[10px] text-stone-500">
-            <span>⏱️ 시청시간(선택):</span>
-            <input type="text" id="mediaLogStartTime" maxlength="5" placeholder="21:00" onkeyup="formatSmartTimeInput(this)" class="w-12 bg-white border border-indigo-200/80 rounded-lg px-1 py-1 text-center font-mono text-[11px]">
-            <span>~</span>
-            <input type="text" id="mediaLogEndTime" maxlength="5" placeholder="22:00" onkeyup="formatSmartTimeInput(this)" class="w-12 bg-white border border-indigo-200/80 rounded-lg px-1 py-1 text-center font-mono text-[11px]">
-          </div>
-          <textarea id="mediaLogNote" rows="2" placeholder="이번 회차 감상 메모..." class="w-full bg-white border border-indigo-200/80 rounded-lg p-2 text-[11px] resize-none focus:outline-none"></textarea>
-          <button type="button" onclick="addMediaEpisodeLog('${item.id}')" class="w-full py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px] rounded-lg shadow-2xs transition">
-            + 감상 로그 저장하기
-          </button>
-        </div>
-
-        <div class="space-y-1.5 max-h-52 overflow-y-auto pr-0.5">${logsHtml}</div>
-      </div>
-    </div>
-  `;
-  modalEl.classList.remove('hidden');
-}
-
-// -------------------------------------------------------------------------
-// 6. 콘텐츠보관함 등록/수정 모달 제어 (명대사 → 회차 기록 통합)
-// -------------------------------------------------------------------------
-function openMediaModal(editId = null) {
-  const modal = document.getElementById('mediaDetailModal');
-  if (!modal) return;
-
-  document.getElementById('mediaEditId').value = editId || '';
-  const logsContainer = document.getElementById('mediaLogsEditContainer');
-  if (logsContainer) logsContainer.innerHTML = '';
-
-  if (editId) {
-    const item = (window.mingleMediaList || []).find(m => String(m.id) === String(editId));
-    if (!item) return;
-
-    document.getElementById('mediaModalTitle').innerHTML = '<span>📺</span> 작품 정보 수정';
-    document.getElementById('mediaModalDeleteBtn')?.classList.remove('hidden');
-
-    document.getElementById('mediaInputTitle').value = item.title || '';
-    document.getElementById('mediaLinkUrl').value = item.linkUrl || '';
-    document.getElementById('mediaCoverUrl').value = item.cover || '';
-    previewMediaCoverFromUrl(item.cover || '');
-
-    document.getElementById('mediaInputCategory').value = item.category || '드라마';
-    document.getElementById('mediaInputPlatform').value = item.platform || '넷플릭스';
-    document.getElementById('mediaInputStatus').value = item.status || 'watching';
-    document.getElementById('mediaInputRewatch').value = String(item.rewatch || '1');
-    document.getElementById('mediaInputStartDate').value = item.startDate || '';
-    document.getElementById('mediaInputEndDate').value = item.endDate || '';
-    document.getElementById('mediaInputSignal').value = item.signal || 'none';
-    const isFin = item.status === 'completed' || item.status === 'stopped';
-    document.getElementById('mediaInputRating').value = isFin ? String(item.rating ?? '0') : '0';
-    document.getElementById('mediaInputWishMemo').value = item.wishMemo || '';
-    document.getElementById('mediaInputTags').value = item.tags || '';
-
-    const revEl = document.getElementById('mediaInputReview');
-    revEl.value = item.review || '';
-    setTimeout(() => { revEl.style.height = ''; revEl.style.height = revEl.scrollHeight + 'px'; }, 10);
-
-    if (Array.isArray(item.logs) && item.logs.length > 0) {
-      item.logs.forEach(l => addMediaEditLogField(l));
-    }
-  } else {
-    document.getElementById('mediaModalTitle').innerHTML = '<span>📺</span> 새 작품 등록';
-    document.getElementById('mediaModalDeleteBtn')?.classList.add('hidden');
-
-    document.getElementById('mediaInputTitle').value = '';
-    document.getElementById('mediaLinkUrl').value = '';
-    document.getElementById('mediaCoverUrl').value = '';
-    previewMediaCoverFromUrl('');
-
-    document.getElementById('mediaInputCategory').value = '드라마';
-    document.getElementById('mediaInputPlatform').value = '넷플릭스';
-    document.getElementById('mediaInputStatus').value = 'wish';
-    document.getElementById('mediaInputRewatch').value = '1';
-    document.getElementById('mediaInputStartDate').value = '';
-    document.getElementById('mediaInputEndDate').value = '';
-    document.getElementById('mediaInputSignal').value = 'none';
-    document.getElementById('mediaInputRating').value = '0';
-    document.getElementById('mediaInputWishMemo').value = '';
-    document.getElementById('mediaInputTags').value = '';
-    document.getElementById('mediaInputReview').value = '';
-  }
-
-  modal.classList.remove('hidden');
-}
-
-function closeMediaDetailModal() {
-  document.getElementById('mediaDetailModal')?.classList.add('hidden');
-}
-
-function addMediaEditLogField(logObj = {}) {
-  const container = document.getElementById('mediaLogsEditContainer');
-  if (!container) return;
-  const row = document.createElement('div');
-  row.className = 'media-edit-log-row p-2 bg-white border border-indigo-200/80 rounded-lg space-y-1.5';
-  const logId = logObj.id || ('log_' + Date.now() + '_' + Math.floor(Math.random() * 1000));
-  row.innerHTML = `
-    <input type="hidden" class="edit-log-id" value="${logId}">
-    <div class="flex gap-1 items-center">
-      <input type="date" value="${logObj.date || currentDate}" class="edit-log-date bg-stone-50 border border-stone-200 rounded px-1.5 py-0.5 text-[10px] font-mono">
-      <input type="text" value="${(logObj.episode || '').replace(/"/g, '&quot;')}" placeholder="회차 (예: 3화)" class="edit-log-ep flex-1 min-w-0 bg-stone-50 border border-stone-200 rounded px-2 py-0.5 text-[11px] font-bold">
-      <button type="button" onclick="this.closest('.media-edit-log-row').remove()" class="text-stone-300 hover:text-rose-500 text-xs px-1">✕</button>
-    </div>
-    <div class="flex gap-1 items-center">
-      <input type="text" value="${(logObj.timeRange || '').replace(/"/g, '&quot;')}" placeholder="시간(선택)" class="edit-log-time w-20 bg-stone-50 border border-stone-200 rounded px-1.5 py-0.5 text-[10px] font-mono">
-      <input type="text" value="${(logObj.note || '').replace(/"/g, '&quot;')}" placeholder="이번 회차 감상 메모..." class="edit-log-note flex-1 min-w-0 bg-stone-50 border border-stone-200 rounded px-2 py-0.5 text-[11px]">
-    </div>
-  `;
-  container.appendChild(row);
-}
-
-function saveMediaMaster() {
-  const title = document.getElementById('mediaInputTitle').value.trim();
-  if (!title) {
-    alert('작품명을 입력해주세요!');
-    return;
-  }
-
-  const logs = [];
-  document.querySelectorAll('.media-edit-log-row').forEach(row => {
-    const id = row.querySelector('.edit-log-id')?.value || ('log_' + Date.now());
-    const date = row.querySelector('.edit-log-date')?.value || currentDate;
-    const episode = row.querySelector('.edit-log-ep')?.value.trim() || '';
-    const timeRange = row.querySelector('.edit-log-time')?.value.trim() || '';
-    const note = row.querySelector('.edit-log-note')?.value.trim() || '';
-    if (episode || note) {
-      logs.push({ id, date, episode: episode || '감상', timeRange, note });
-    }
-  });
-
-  const linkUrl = document.getElementById('mediaLinkUrl').value.trim();
-  let cover = document.getElementById('mediaCoverUrl').value.trim();
-  if (!cover && linkUrl) cover = extractYoutubeThumbnail(linkUrl);
-
-  const statusVal = document.getElementById('mediaInputStatus').value;
-  const rawRating = document.getElementById('mediaInputRating').value;
-  const finalRating = (statusVal === 'completed' || statusVal === 'stopped') ? rawRating : '0';
-
-  const editId = document.getElementById('mediaEditId').value;
-  const items = [...(window.mingleMediaList || [])];
-
-  const payload = {
-    title,
-    linkUrl,
-    cover,
-    category: document.getElementById('mediaInputCategory').value,
-    platform: document.getElementById('mediaInputPlatform').value,
-    status: statusVal,
-    rewatch: document.getElementById('mediaInputRewatch').value,
-    startDate: document.getElementById('mediaInputStartDate').value,
-    endDate: document.getElementById('mediaInputEndDate').value,
-    signal: document.getElementById('mediaInputSignal').value,
-    rating: finalRating,
-    wishMemo: document.getElementById('mediaInputWishMemo').value.trim(),
-    tags: document.getElementById('mediaInputTags').value.trim(),
-    review: document.getElementById('mediaInputReview').value.trim(),
-    logs
-  };
-
-  if (editId) {
-    const idx = items.findIndex(m => String(m.id) === String(editId));
-    if (idx !== -1) {
-      items[idx] = { ...items[idx], ...payload };
-    }
-  } else {
-    items.unshift({
-      id: 'media_' + Date.now(),
-      ...payload
-    });
-  }
-
-  saveMediaListToFirebase(items);
-  closeMediaDetailModal();
-}
-
-function deleteCurrentMedia() {
-  const editId = document.getElementById('mediaEditId').value;
-  if (!editId) return;
-  if (!confirm('이 작품을 콘텐츠 보관함에서 삭제할까요?')) return;
-
-  const items = (window.mingleMediaList || []).filter(m => String(m.id) !== String(editId));
-  saveMediaListToFirebase(items);
-  closeMediaDetailModal();
-}
-
-function saveMediaListToFirebase(items) {
-  window.mingleMediaList = items;
-  renderMediaShelf();
-  refreshTodayLogTargetOptions();
-  if (db) {
-    db.collection('drawer_media').doc('master').set({ items }).catch(console.error);
-  }
-}
-
-// -------------------------------------------------------------------------
-// 7. 콘텐츠보관함: 감상 전용 모달 (회차 입력 폼 접기/펼치기 지원)
-// -------------------------------------------------------------------------
-function toggleMediaQuickLogForm() {
-  const form = document.getElementById('mediaQuickLogForm');
-  if (form) form.classList.toggle('hidden');
-}
-
-function openMediaViewModal(id) {
-  const item = (window.mingleMediaList || []).find(m => String(m.id) === String(id));
-  if (!item) return;
-
-  let modalEl = document.getElementById('modalMediaViewOnly');
-  if (!modalEl) {
-    modalEl = document.createElement('div');
-    modalEl.id = 'modalMediaViewOnly';
-    document.body.appendChild(modalEl);
-  }
-
-  const statusBadges = {
-    wish: '<span class="bg-stone-100 text-stone-600 border border-stone-200 text-[10px] px-2 py-0.5 rounded font-bold">👀 보고싶음</span>',
-    watching: '<span class="bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] px-2 py-0.5 rounded font-bold">▶️ 보는 중</span>',
-    completed: '<span class="bg-amber-50 text-amber-900 border border-amber-200 text-[10px] px-2 py-0.5 rounded font-bold">🏆 완주</span>',
-    stopped: '<span class="bg-rose-50 text-rose-800 border border-rose-200 text-[10px] px-2 py-0.5 rounded font-bold">⏸️ 보류·하차</span>'
-  };
-  const signalMap = {
-    green: '<span class="bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] px-1.5 py-0.5 rounded font-bold">🟢 강추</span>',
-    yellow: '<span class="bg-amber-50 text-amber-800 border border-amber-200 text-[10px] px-1.5 py-0.5 rounded font-bold">🟡 무난</span>',
-    red: '<span class="bg-rose-50 text-rose-800 border border-rose-200 text-[10px] px-1.5 py-0.5 rounded font-bold">🔴 비추</span>',
-    none: ''
-  };
-
-  const rewatchTag = item.rewatch === 'ongoing'
-    ? `<span class="bg-teal-50 text-teal-700 px-1.5 py-0.5 rounded text-[10px] font-bold">🔄 상시 시청</span>`
-    : (parseInt(item.rewatch, 10) >= 2
-      ? `<span class="bg-purple-50 text-purple-700 px-1.5 py-0.5 rounded text-[10px] font-bold">🔁${item.rewatch}회차</span>`
-      : '');
-
-  const logs = item.logs || [];
-  const logsHtml = logs.length > 0 ? logs.map((l, idx) => `
-    <div class="p-2.5 bg-white rounded-xl border border-indigo-100/80 space-y-1">
-      <div class="flex items-center justify-between text-[10px]">
-        <div class="flex items-center gap-1.5">
-          <span class="font-mono text-stone-400">${l.date}</span>
-          <span class="font-bold text-indigo-800 bg-indigo-50 px-1.5 py-0.2 rounded">${l.episode}</span>
-          ${l.timeRange ? `<span class="text-stone-400 font-mono">⏱️ ${l.timeRange}</span>` : ''}
-        </div>
-        <button type="button" onclick="deleteMediaEpisodeLog('${item.id}', ${idx})" class="text-stone-300 hover:text-rose-500 text-xs">✕</button>
-      </div>
-      ${l.note ? `<p class="text-[11px] text-stone-700 leading-relaxed whitespace-pre-wrap">${l.note}</p>` : ''}
-    </div>
-  `).join('') : '<p class="text-[11px] text-stone-400 py-3 text-center">아직 기록된 회차별 감상이 없어요 🎬</p>';
-
-  const isFinished = item.status === 'completed' || item.status === 'stopped';
-  const ratingVal = isFinished ? (parseFloat(item.rating) || 0) : 0;
-  const isYt = isYoutubeMedia(item);
-  const coverSrc = formatMediaCoverUrl(item.cover);
-  const tags = parseMediaTags(item.tags);
-
-  const headerHtml = isYt ? `
-      <div class="pt-8 pb-3 border-b border-stone-100 space-y-2.5">
-        ${coverSrc ? `
-          <div class="w-full aspect-video rounded-xl border border-stone-200 shadow-xs overflow-hidden bg-stone-100">
-            <img src="${coverSrc}" class="w-full h-full object-cover">
-          </div>
-        ` : ''}
-        <div class="space-y-1.5">
-          <div class="flex flex-wrap gap-1">
-            ${statusBadges[item.status] || ''}
-            ${signalMap[item.signal] || ''}
-            <span class="bg-stone-100 text-stone-600 px-1.5 py-0.5 rounded text-[10px] font-medium">${item.category}</span>
-            <span class="bg-rose-50 text-rose-700 px-1.5 py-0.5 rounded text-[10px] font-bold">${item.platform}</span>
-            ${rewatchTag}
-          </div>
-          <h4 class="font-bold text-sm text-stone-800 leading-snug break-words">${item.title}</h4>
-          <div class="flex items-center justify-between pt-0.5">
-            <div>${ratingVal > 0 ? `<span class="text-[11px] text-amber-500 font-bold">${getRatingStars(ratingVal)} <span class="text-stone-400">${ratingVal.toFixed(1)}</span></span>` : ''}</div>
-            ${item.linkUrl ? `<a href="${item.linkUrl}" target="_blank" rel="noopener noreferrer" class="inline-block text-[10px] bg-stone-800 text-white px-2.5 py-1 rounded-lg font-bold hover:bg-stone-900">🔗 보러가기 ↗</a>` : ''}
-          </div>
-        </div>
-      </div>
-  ` : `
-      <div class="flex gap-3.5 items-start pt-8 pb-3 border-b border-stone-100">
-        <div class="w-20 h-28 rounded-lg border border-stone-200 shadow-sm shrink-0 overflow-hidden bg-stone-100 flex items-center justify-center">
-          ${coverSrc ? `<img src="${coverSrc}" class="w-full h-full object-cover">` : `<span class="text-2xl">🎬</span>`}
-        </div>
-        <div class="flex-1 space-y-1.5 min-w-0">
-          <div class="flex flex-wrap gap-1">
-            ${statusBadges[item.status] || ''}
-            ${signalMap[item.signal] || ''}
-          </div>
-          <h4 class="font-bold text-sm text-stone-800 leading-snug break-words">${item.title}</h4>
-          <div class="flex items-center gap-1 flex-wrap text-[10px] text-stone-500">
-            <span class="bg-stone-100 px-1.5 py-0.5 rounded font-medium">${item.category}</span>
-            <span class="bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded font-bold">${item.platform}</span>
-            ${rewatchTag}
-          </div>
-          ${ratingVal > 0 ? `<div class="text-[11px] text-amber-500 font-bold">${getRatingStars(ratingVal)} <span class="text-stone-400">${ratingVal.toFixed(1)}</span></div>` : ''}
-          ${item.linkUrl ? `<a href="${item.linkUrl}" target="_blank" rel="noopener noreferrer" class="inline-block text-[10px] bg-stone-800 text-white px-2.5 py-1 rounded-lg font-bold mt-1 hover:bg-stone-900">🔗 보러가기 ↗</a>` : ''}
-        </div>
-      </div>
-  `;
-
-  modalEl.className = 'fixed inset-0 z-[80] bg-black/40 backdrop-blur-xs flex items-center justify-center p-4';
-  modalEl.innerHTML = `
-    <div class="bg-white rounded-2xl p-5 max-w-sm w-full shadow-xl max-h-[88vh] overflow-y-auto no-scrollbar flex flex-col relative space-y-3.5">
-      <!-- 상단 버튼 -->
-      <div class="absolute top-4 right-4 flex gap-1.5">
-        <button type="button" onclick="openMediaEditFromView('${item.id}')" class="bg-stone-100 hover:bg-stone-200 text-stone-600 px-2 py-1.5 rounded-lg text-[10px] font-bold transition">✏️ 수정</button>
-        <button type="button" onclick="document.getElementById('modalMediaViewOnly').classList.add('hidden')" class="bg-stone-100 hover:bg-rose-100 hover:text-rose-500 text-stone-500 px-2 py-1.5 rounded-lg text-[10px] font-bold transition">✕ 닫기</button>
-      </div>
-
-      <!-- 작품 헤더 -->
-      ${headerHtml}
-
-      <!-- 위시 메모 / 클릭 가능한 태그 / 전체 평 -->
-      ${item.wishMemo || tags.length > 0 || item.review ? `
-        <div class="bg-stone-50 border border-stone-100 p-3 rounded-xl space-y-2 text-xs">
-          ${item.wishMemo ? `<p class="text-[11px] text-stone-600 font-medium">💡 ${item.wishMemo}</p>` : ''}
-          ${tags.length > 0 ? `
-            <div class="flex flex-wrap gap-1.5">
-              ${tags.map(t => `<button type="button" onclick="filterMediaByTag('${t.replace(/'/g, "\\'")}')" class="text-[10px] bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/80 px-2 py-0.5 rounded-full font-bold transition">#${t}</button>`).join('')}
+          <div class="space-y-1">
+            <input type="url" id="mediaLogLinkUrl" oninput="onMediaQuickLogLinkInput(this.value)" placeholder="회차 영상 링크 (선택 · 유튜브 제목·썸네일 자동)" class="w-full bg-white border border-indigo-200/80 rounded-lg px-2 py-1 text-[11px]">
+            <input type="hidden" id="mediaLogCoverUrl" value="">
+            <p id="mediaQuickLogFetchStatus" class="hidden"></p>
+            <div id="mediaQuickLogThumbPreview" class="hidden flex items-center gap-2 bg-white border border-indigo-100 rounded-lg p-1.5">
+              <img id="mediaQuickLogThumbImg" src="" alt="회차 썸네일 미리보기" class="w-20 aspect-video object-cover rounded border border-stone-200 shrink-0">
+              <label id="mediaQuickLogUpdateCoverWrap" class="hidden flex items-center gap-1.5 text-[10px] text-indigo-900 font-medium cursor-pointer">
+                <input type="checkbox" id="mediaQuickLogUpdateMainCover" class="rounded accent-indigo-600 w-3 h-3">
+                <span>대표 썸네일·링크도 이 회차로 교체</span>
+              </label>
             </div>
-          ` : ''}
-          ${item.review ? `<p class="text-[11px] text-stone-700 leading-relaxed whitespace-pre-wrap pt-1.5 border-t border-stone-200/60">${item.review}</p>` : ''}
-        </div>
-      ` : ''}
-
-      <!-- 회차별 로그 타임라인 & 토글 버튼 -->
-      <div class="space-y-2">
-        <div class="flex items-center justify-between">
-          <h4 class="text-[11px] font-bold text-stone-600">📜 회차별 감상 기록 (${logs.length}건)</h4>
-          <button type="button" onclick="toggleMediaQuickLogForm()" class="text-[10px] bg-indigo-600 hover:bg-indigo-700 text-white px-2.5 py-1 rounded-lg font-bold shadow-2xs transition">+ 회차 추가</button>
-        </div>
-
-        <!-- 평소엔 숨겨진 회차 기록 입력 폼 -->
-        <div id="mediaQuickLogForm" class="hidden bg-indigo-50/60 border border-indigo-100 p-3 rounded-xl space-y-2 text-xs">
-          <div class="grid grid-cols-2 gap-1.5">
-            <input type="date" id="mediaLogDate" value="${currentDate}" class="bg-white border border-indigo-200/80 rounded-lg px-2 py-1 text-[11px]">
-            <input type="text" id="mediaLogEpisode" placeholder="회차/분량 (예: 731화)" class="bg-white border border-indigo-200/80 rounded-lg px-2 py-1 text-[11px]">
           </div>
           <div class="flex items-center gap-1.5 text-[10px] text-stone-500">
             <span>⏱️ 시청시간(선택):</span>
@@ -14432,7 +14988,7 @@ function openMediaViewModal(id) {
             <input type="text" id="mediaLogEndTime" maxlength="5" placeholder="22:00" onkeyup="formatSmartTimeInput(this)" class="w-12 bg-white border border-indigo-200/80 rounded-lg px-1 py-1 text-center font-mono text-[11px]">
           </div>
           <textarea id="mediaLogNote" rows="2" placeholder="이번 회차 감상 메모..." class="w-full bg-white border border-indigo-200/80 rounded-lg p-2 text-[11px] resize-none focus:outline-none"></textarea>
-          <button type="button" onclick="addMediaEpisodeLog('${item.id}')" class="w-full py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px] rounded-lg shadow-2xs transition">
+          <button type="button" onclick="addMediaEpisodeLog('${escapeMediaJs(item.id)}')" class="w-full py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px] rounded-lg shadow-2xs transition">
             + 감상 로그 저장하기
           </button>
         </div>
@@ -14456,12 +15012,17 @@ async function addMediaEpisodeLog(mediaId) {
 
   const logDate = document.getElementById('mediaLogDate').value || currentDate;
   const episode = document.getElementById('mediaLogEpisode').value.trim();
+  const linkUrl = document.getElementById('mediaLogLinkUrl')?.value.trim() || '';
+  let cover = document.getElementById('mediaLogCoverUrl')?.value.trim() || '';
+  if (!cover && linkUrl) cover = extractYoutubeThumbnail(linkUrl);
+  const updateMainCover = !!document.getElementById('mediaQuickLogUpdateMainCover')?.checked;
+
   const startTime = document.getElementById('mediaLogStartTime').value.trim();
   const endTime = document.getElementById('mediaLogEndTime').value.trim();
   const note = document.getElementById('mediaLogNote').value.trim();
 
-  if (!episode && !note) {
-    alert('회차(또는 분량)나 감상 메모를 입력해주세요!');
+  if (!episode && !note && !linkUrl) {
+    alert('회차(또는 영상 제목), 링크, 메모 중 하나는 입력해주세요!');
     return;
   }
 
@@ -14472,12 +15033,22 @@ async function addMediaEpisodeLog(mediaId) {
     date: logDate,
     episode: episode || '감상',
     timeRange,
-    note
+    note,
+    linkUrl,
+    cover
   };
 
   if (!Array.isArray(items[idx].logs)) items[idx].logs = [];
   items[idx].logs.unshift(newLog);
   if (items[idx].status === 'wish') items[idx].status = 'watching';
+
+  if (updateMainCover && cover) {
+    items[idx].cover = cover;
+    if (linkUrl) items[idx].linkUrl = linkUrl;
+  }
+  if (!items[idx].channel && window._mediaQuickLogLastAuthor && isYoutubeMedia(items[idx])) {
+    items[idx].channel = window._mediaQuickLogLastAuthor;
+  }
 
   saveMediaListToFirebase(items);
 
@@ -14497,16 +15068,31 @@ async function addMediaEpisodeLog(mediaId) {
 }
 
 function deleteMediaEpisodeLog(mediaId, logIdx) {
-  if (!confirm('이 감상 기록을 삭제할까요?')) return;
   const items = [...(window.mingleMediaList || [])];
   const idx = items.findIndex(m => String(m.id) === String(mediaId));
   if (idx === -1 || !Array.isArray(items[idx].logs)) return;
 
+  const targetLog = items[idx].logs[logIdx];
+  const threadCnt = (targetLog && targetLog.id && typeof getLiveThreadComments === 'function')
+    ? getLiveThreadComments('media', mediaId, targetLog.id).length
+    : 0;
+  const msg = threadCnt > 0
+    ? `이 감상 기록을 삭제할까요?\n(연결된 불판 댓글 ${threadCnt}개도 함께 삭제돼요.)`
+    : '이 감상 기록을 삭제할까요?';
+  if (!confirm(msg)) return;
+
   const removed = items[idx].logs.splice(logIdx, 1)[0];
   saveMediaListToFirebase(items);
 
-  if (removed && removed.id && removed.date) {
-    removeActivityLogFromFirebase(removed.date, removed.id);
+  if (removed && removed.id) {
+    if (removed.date) removeActivityLogFromFirebase(removed.date, removed.id);
+    if (db && typeof getLiveThreadDocId === 'function') {
+      const docId = getLiveThreadDocId('media', mediaId, removed.id);
+      if (window.mingleLiveThreadsCache && window.mingleLiveThreadsCache[docId]) {
+        delete window.mingleLiveThreadsCache[docId];
+        db.collection('mingle_live_threads').doc(docId).delete().catch(console.error);
+      }
+    }
   }
   openMediaViewModal(mediaId);
 }
