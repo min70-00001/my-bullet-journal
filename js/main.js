@@ -9431,29 +9431,6 @@ setTimeout(refreshExpenseWidgetDropdowns, 500);
 // 📚 책장 서랍 파이어베이스 동기화 & 문장 수집 기능 추가
 // ==========================================
 
-unsubscribeBooks = null;
-
-// 1. 책장 실시간 동기화 (폰 <-> 아이패드 연동의 핵심!)
-function subscribeBookDrawer() {
-  if (typeof db === 'undefined' || !db) return;
-  if (unsubscribeBooks) unsubscribeBooks();
-  
-  unsubscribeBooks = db.collection('mingle_data').doc('library').onSnapshot(doc => {
-    if (doc.exists) {
-      const data = doc.data();
-      if (data.bookList) {
-        localStorage.setItem('mingle_books', JSON.stringify(data.bookList));
-        if (typeof renderBookList === 'function') renderBookList(); // 기존 화면 갱신
-      }
-    }
-  }, err => console.error('책장 동기화 에러:', err));
-}
-
-// 초기 로딩 시 책장 동기화 시작!
-document.addEventListener('DOMContentLoaded', () => {
-  setTimeout(subscribeBookDrawer, 1000); 
-});
-
 function saveBooksToLocalAndCloud(books) {
   localStorage.setItem('mingle_books', JSON.stringify(books));
   if (typeof db !== 'undefined' && db) {
@@ -9799,27 +9776,25 @@ function subscribeArchives() {
   if (typeof renderKnittingShowroom === 'function') renderKnittingShowroom();
 
   if (!db) return;
-  
-  // 💡 책장 동기화 (옛날 주소 지우고 올바른 최신 주소로 연결!)
-  if (typeof unsubscribeBooks !== 'undefined' && unsubscribeBooks) unsubscribeBooks();
-  unsubscribeBooks = db.collection('drawer_book').doc('master').onSnapshot((doc) => {
-    if (doc.exists) {
-      const data = doc.data().books || [];
-      localStorage.setItem('mingle_books_data', JSON.stringify(data));
-      if (typeof renderBookShelf === 'function') renderBookShelf();
-    }
-  }, err => console.error(err));
 
-  // 쇼룸 동기화
+  if (typeof window.mingleUnsubBooks === 'function') window.mingleUnsubBooks();
+  window.mingleUnsubBooks = db.collection('drawer_book').doc('master').onSnapshot((doc) => {
+    window.mingleBooksLoaded = true;
+    window.mingleBooksCache = doc.exists ? (doc.data().books || []) : [];
+    if (typeof renderBookShelf === 'function') renderBookShelf();
+    if (typeof refreshTodayLogTargetOptions === 'function') refreshTodayLogTargetOptions();
+  }, err => console.error('독서 책장 구독 오류:', err));
+
   if (typeof unsubscribeKnits !== 'undefined' && unsubscribeKnits) unsubscribeKnits();
   unsubscribeKnits = db.collection('knitting_showroom').onSnapshot((snapshot) => {
     const knits = [];
     snapshot.forEach(doc => knits.push({ id: doc.id, ...doc.data() }));
+    window.mingleKnitsCache = knits;
     localStorage.setItem('mingle_knitting_showroom', JSON.stringify(knits));
     if (typeof renderKnittingShowroom === 'function') renderKnittingShowroom();
+    if (typeof refreshTodayLogTargetOptions === 'function') refreshTodayLogTargetOptions();
   }, err => console.error(err));
 }
-
 
 // ==========================================
 // 🗄️ 3. 서랍 탭 새로고침 시 튕기는 현상 완벽 픽스
@@ -13053,10 +13028,8 @@ function addBookQuoteField(pageVal = '', textVal = '') {
 }
 
 function saveBookMaster() {
-  const titleEl = document.getElementById('bookInputTitle');
-  const title = titleEl ? titleEl.value.trim() : '';
-  if (!title) {
-    alert('도서명을 입력해주세요!');
+  if (!window.mingleBooksLoaded) {
+    alert('독서 책장 데이터를 불러오는 중이에요. 잠시 후 다시 시도해주세요!');
     return;
   }
 
