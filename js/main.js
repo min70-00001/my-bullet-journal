@@ -7291,14 +7291,399 @@ function cycleNoteHighlight() {
   updateNoteToolbarState();
 }
 
-// 🎯 커서 움직임이나 클릭 시 툴바 상태 자동 새로고침
+// 🎯 메모장 체크박스 헬퍼 & 엔터 시 자동 연속 생성 (모바일 한글 IME 대응)
+const NOTE_CHECKBOX_CLASS = 'mx-1 rounded text-amber-500 border-stone-300 focus:ring-0 cursor-pointer inline-block align-middle';
+let lastNoteCheckboxEnterTs = 0;
+
+function createNoteCheckboxEl() {
+  const chk = document.createElement('input');
+  chk.type = 'checkbox';
+  chk.className = NOTE_CHECKBOX_CLASS;
+  return chk;
+}
+
+function findNearestNoteBlock(editor, node) {
+  let cur = node && node.nodeType === 3 ? node.parentNode : node;
+  while (cur && cur !== editor) {
+    if (cur.nodeType === 1 && /^(DIV|P|LI|BLOCKQUOTE)$/.test(cur.tagName)) {
+      return cur;
+    }
+    cur = cur.parentNode;
+  }
+  return editor;
+}
+
+function getNoteLineBoundsInBlock(block, range) {
+  const kids = Array.from(block.childNodes);
+  let caretIdx = kids.length;
+  if (range.startContainer === block) {
+    caretIdx = range.startOffset;
+  } else {
+    let top = range.startContainer;
+    while (top && top.parentNode !== block) top = top.parentNode;
+    const found = kids.indexOf(top);
+    caretIdx = found === -1 ? kids.length : found;
+  }
+
+  const isLineBreakEl = (n) => {
+    if (!n || n.nodeType !== 1) return false;
+    return /^(BR|DIV|P|LI|UL|OL|BLOCKQUOTE|HR)$/.test(n.tagName);
+  };
+
+  let prevBreak = null;
+  for (let i = Math.min(caretIdx - 1, kids.length - 1); i >= 0; i--) {
+    if (isLineBreakEl(kids[i])) {
+      prevBreak = kids[i];
+      break;
+    }
+  }
+
+  let nextBreak = null;
+  const afterStart = (range.startContainer === block) ? caretIdx : caretIdx + 1;
+  for (let i = Math.max(afterStart, 0); i < kids.length; i++) {
+    if (isLineBreakEl(kids[i])) {
+      nextBreak = kids[i];
+      break;
+    }
+  }
+
+  return { prevBreak, nextBreak };
+}
+
+function isNoteFragmentEmpty(frag) {
+  return String(frag?.textContent || '').replace(/[\u00a0\u200b\s]/g, '') === '';
+}
+
+function trimLeadingSpacesInFrag(frag) {
+  if (!frag) return;
+  const walker = document.createTreeWalker(frag, NodeFilter.SHOW_TEXT, null);
+  const firstText = walker.nextNode();
+  if (firstText && /^[ \u00a0]+/.test(firstText.textContent)) {
+    firstText.textContent = firstText.textContent.replace(/^[ \u00a0]+/, '');
+  }
+}
+
+function placeNoteCaretAfter(node) {
+  const sel = window.getSelection();
+  if (!sel || !node) return;
+  const r = document.createRange();
+  if (node.nodeType === 3) r.setStart(node, node.textContent.length);
+  else r.setStartAfter(node);
+  r.collapse(true);
+  sel.removeAllRanges();
+  sel.addRange(r);
+}
+
+function placeNoteCaretStart(el) {
+  const sel = window.getSelection();
+  if (!sel || !el) return;
+  const r = document.createRange();
+  r.setStart(el, 0);
+  r.collapse(true);
+  sel.removeAllRanges();
+  sel.addRange(r);
+}
+
+function inspectNoteCheckboxLine(editor, range) {
+  const block = findNearestNoteBlock(editor, range.startContainer);
+  const { prevBreak, nextBreak } = getNoteLineBoundsInBlock(block, range);
+
+  const lineRange = document.createRange();
+  if (prevBreak) lineRange.setStartAfter(prevBreak);
+  else lineRange.setStart(block, 0);
+  if (nextBreak) lineRange.setEndBefore(nextBreak);
+  else lineRange.setEnd(block, block.childNodes.length);
+
+  const beforeRange = document.createRange();
+  if (prevBreak) beforeRange.setStartAfter(prevBreak);
+  else beforeRange.setStart(block, 0);
+  beforeRange.setEnd(range.startContainer, range.startOffset);
+
+  const afterRange = document.createRange();
+  afterRange.setStart(range.startContainer, range.startOffset);
+  if (nextBreak) afterRange.setEndBefore(nextBreak);
+  else afterRange.setEnd(block, block.childNodes.length);
+
+  const beforeFrag = beforeRange.cloneContents();
+  if (!beforeFrag.querySelector('input[type="checkbox"]')) return null;
+
+  const lineFrag = lineRange.cloneContents();
+  const isSingleLineBlock = block !== editor && !prevBreak && !nextBreak;
+
+  return {
+    block,
+    prevBreak,
+    nextBreak,
+    isSingleLineBlock,
+    isEmpty: isNoteFragmentEmpty(lineFrag),
+    lineRange,
+    afterRange
+  };
+}
+
+function handleNoteCheckboxEnter(editor) {
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0) return false;
+  const range = sel.getRangeAt(0);
+  if (!editor.contains(range.startContainer)) return false;
+
+  const probeRange = range.cloneRange();
+  const info = inspectNoteCheckboxLine(editor, probeRange);
+  if (!info) return false;
+
+  if (!range.collapsed) {
+    range.deleteContents();
+    range.collapse(true);
+  }
+
+  const liveInfo = inspectNoteCheckboxLine(editor, range);
+  if (!liveInfo) return false;
+
+  lastNoteCheckboxEnterTs = Date.now();
+
+  // 빈 체크박스 줄에서 엔터 → 체크박스 해제하고 일반 빈 줄로 전환
+  if (liveInfo.isEmpty) {
+    if (liveInfo.isSingleLineBlock) {
+      liveInfo.block.innerHTML = '<br>';
+      placeNoteCaretStart(liveInfo.block);
+      return true;
+    }
+
+    if (liveInfo.block === editor) {
+      liveInfo.lineRange.deleteContents();
+      const blankDiv = document.createElement('div');
+      blankDiv.appendChild(document.createElement('br'));
+
+      if (liveInfo.nextBreak && liveInfo.nextBreak.tagName === 'BR') {
+        editor.insertBefore(blankDiv, liveInfo.nextBreak);
+        liveInfo.nextBreak.remove();
+        if (liveInfo.prevBreak && liveInfo.prevBreak.tagName === 'BR') liveInfo.prevBreak.remove();
+      } else if (liveInfo.prevBreak && liveInfo.prevBreak.tagName === 'BR') {
+        editor.insertBefore(blankDiv, liveInfo.prevBreak.nextSibling);
+        liveInfo.prevBreak.remove();
+      } else if (liveInfo.nextBreak) {
+        editor.insertBefore(blankDiv, liveInfo.nextBreak);
+      } else {
+        editor.appendChild(blankDiv);
+      }
+      placeNoteCaretStart(blankDiv);
+      return true;
+    }
+
+    // 멀티라인 블록 내부 빈 체크박스 줄
+    liveInfo.lineRange.deleteContents();
+    if (liveInfo.nextBreak) {
+      const r = document.createRange();
+      r.setStartBefore(liveInfo.nextBreak);
+      r.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(r);
+    } else {
+      const endBr = document.createElement('br');
+      liveInfo.block.appendChild(endBr);
+      const r = document.createRange();
+      r.setStartBefore(endBr);
+      r.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(r);
+    }
+    return true;
+  }
+
+  // 내용이 있는 체크박스 줄에서 엔터 → 다음 줄에 체크박스 자동 생성
+  const afterFrag = liveInfo.afterRange.extractContents();
+  trimLeadingSpacesInFrag(afterFrag);
+  const newChk = createNoteCheckboxEl();
+  const spaceNode = document.createTextNode('\u00a0');
+
+  if (liveInfo.isSingleLineBlock) {
+    const newRow = document.createElement(liveInfo.block.tagName === 'P' ? 'p' : 'div');
+    newRow.appendChild(newChk);
+    newRow.appendChild(spaceNode);
+    if (afterFrag.childNodes.length > 0) newRow.appendChild(afterFrag);
+    liveInfo.block.parentNode.insertBefore(newRow, liveInfo.block.nextSibling);
+    placeNoteCaretAfter(spaceNode);
+    return true;
+  }
+
+  if (liveInfo.block === editor) {
+    const newRow = document.createElement('div');
+    newRow.appendChild(newChk);
+    newRow.appendChild(spaceNode);
+    if (afterFrag.childNodes.length > 0) newRow.appendChild(afterFrag);
+
+    if (liveInfo.nextBreak) {
+      editor.insertBefore(newRow, liveInfo.nextBreak);
+      if (liveInfo.nextBreak.tagName === 'BR') liveInfo.nextBreak.remove();
+    } else {
+      liveInfo.afterRange.insertNode(newRow);
+    }
+    placeNoteCaretAfter(spaceNode);
+    return true;
+  }
+
+  // 멀티라인 블록 내부
+  const insertFrag = document.createDocumentFragment();
+  const br = document.createElement('br');
+  insertFrag.appendChild(br);
+  insertFrag.appendChild(newChk);
+  insertFrag.appendChild(spaceNode);
+  if (afterFrag.childNodes.length > 0) insertFrag.appendChild(afterFrag);
+  liveInfo.afterRange.insertNode(insertFrag);
+  if (liveInfo.nextBreak && liveInfo.nextBreak.tagName === 'BR' && !liveInfo.nextBreak.nextSibling) {
+    liveInfo.nextBreak.remove();
+  }
+  placeNoteCaretAfter(spaceNode);
+  return true;
+}
+
+function handleNoteCheckboxInputFallback(editor) {
+  if (Date.now() - lastNoteCheckboxEnterTs < 180) return;
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0) return;
+  const range = sel.getRangeAt(0);
+  if (!editor.contains(range.startContainer)) return;
+
+  const curBlock = findNearestNoteBlock(editor, range.startContainer);
+
+  // 케이스 1: 브라우저가 새 블록(<div>/<p>)으로 줄을 넘긴 경우
+  if (curBlock !== editor) {
+    if (curBlock.querySelector('input[type="checkbox"]')) return;
+    const prevBlock = curBlock.previousElementSibling;
+    if (!prevBlock || !editor.contains(prevBlock)) return;
+
+    const kids = Array.from(prevBlock.childNodes);
+    let endIdx = kids.length;
+    while (endIdx > 0 && kids[endIdx - 1].nodeType === 1 && kids[endIdx - 1].tagName === 'BR') {
+      endIdx--;
+    }
+    let startIdx = 0;
+    for (let i = endIdx - 1; i >= 0; i--) {
+      if (kids[i].nodeType === 1 && kids[i].tagName === 'BR') {
+        startIdx = i + 1;
+        break;
+      }
+    }
+
+    const prevLineRange = document.createRange();
+    prevLineRange.setStart(prevBlock, startIdx);
+    prevLineRange.setEnd(prevBlock, endIdx);
+    const prevFrag = prevLineRange.cloneContents();
+    if (!prevFrag.querySelector('input[type="checkbox"]')) return;
+
+    lastNoteCheckboxEnterTs = Date.now();
+
+    if (isNoteFragmentEmpty(prevFrag)) {
+      if (startIdx === 0) prevBlock.remove();
+      else {
+        prevLineRange.deleteContents();
+        while (prevBlock.lastChild && prevBlock.lastChild.nodeType === 1 && prevBlock.lastChild.tagName === 'BR') {
+          prevBlock.lastChild.remove();
+        }
+      }
+      return;
+    }
+
+    const newChk = createNoteCheckboxEl();
+    const spaceNode = document.createTextNode('\u00a0');
+    const firstChild = curBlock.firstChild;
+    if (firstChild && firstChild.nodeType === 3 && /^[ \u00a0]+/.test(firstChild.textContent)) {
+      firstChild.textContent = firstChild.textContent.replace(/^[ \u00a0]+/, '');
+    }
+    curBlock.insertBefore(spaceNode, curBlock.firstChild);
+    curBlock.insertBefore(newChk, spaceNode);
+    if (curBlock.childNodes.length === 3 && curBlock.lastChild.nodeType === 1 && curBlock.lastChild.tagName === 'BR') {
+      curBlock.lastChild.remove();
+    }
+    placeNoteCaretAfter(spaceNode);
+    return;
+  }
+
+  // 케이스 2: editor 안에서 <br>로 줄을 넘긴 경우
+  const { prevBreak, nextBreak } = getNoteLineBoundsInBlock(editor, range);
+  if (!prevBreak || prevBreak.tagName !== 'BR') return;
+
+  const curLineRange = document.createRange();
+  curLineRange.setStartAfter(prevBreak);
+  if (nextBreak) curLineRange.setEndBefore(nextBreak);
+  else curLineRange.setEnd(editor, editor.childNodes.length);
+  if (curLineRange.cloneContents().querySelector('input[type="checkbox"]')) return;
+
+  const kids = Array.from(editor.childNodes);
+  const brIdx = kids.indexOf(prevBreak);
+  let prevLineStartEl = null;
+  for (let i = brIdx - 1; i >= 0; i--) {
+    if (kids[i].nodeType === 1 && /^(BR|DIV|P|LI|BLOCKQUOTE|HR)$/.test(kids[i].tagName)) {
+      prevLineStartEl = kids[i];
+      break;
+    }
+  }
+
+  const prevLineRange = document.createRange();
+  if (prevLineStartEl) prevLineRange.setStartAfter(prevLineStartEl);
+  else prevLineRange.setStart(editor, 0);
+  prevLineRange.setEndBefore(prevBreak);
+
+  const prevFrag = prevLineRange.cloneContents();
+  if (!prevFrag.querySelector('input[type="checkbox"]')) return;
+
+  lastNoteCheckboxEnterTs = Date.now();
+
+  if (isNoteFragmentEmpty(prevFrag)) {
+    prevLineRange.deleteContents();
+    prevBreak.remove();
+    return;
+  }
+
+  const newChk = createNoteCheckboxEl();
+  const spaceNode = document.createTextNode('\u00a0');
+  const insertFrag = document.createDocumentFragment();
+  insertFrag.appendChild(newChk);
+  insertFrag.appendChild(spaceNode);
+  range.insertNode(insertFrag);
+  placeNoteCaretAfter(spaceNode);
+}
+
+// 🎯 커서 움직임·클릭·체크박스 엔터·체크 상태 저장 이벤트 연결
 document.addEventListener('DOMContentLoaded', () => {
   const editor = document.getElementById('noteContentEditor');
-  if (editor) {
-    editor.addEventListener('keyup', updateNoteToolbarState);
-    editor.addEventListener('mouseup', updateNoteToolbarState);
-    editor.addEventListener('click', updateNoteToolbarState);
-  }
+  if (!editor || editor.dataset.mlNoteCheckBound === '1') return;
+  editor.dataset.mlNoteCheckBound = '1';
+
+  editor.addEventListener('keyup', updateNoteToolbarState);
+  editor.addEventListener('mouseup', updateNoteToolbarState);
+  editor.addEventListener('click', updateNoteToolbarState);
+
+  editor.addEventListener('change', (e) => {
+    if (e.target && e.target.matches('input[type="checkbox"]')) {
+      if (e.target.checked) e.target.setAttribute('checked', 'checked');
+      else e.target.removeAttribute('checked');
+    }
+  });
+
+  editor.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.isComposing || e.keyCode === 229) return;
+    if (handleNoteCheckboxEnter(editor)) {
+      e.preventDefault();
+      updateNoteToolbarState();
+    }
+  });
+
+  editor.addEventListener('beforeinput', (e) => {
+    if (e.inputType !== 'insertParagraph' || e.isComposing) return;
+    if (e.cancelable && handleNoteCheckboxEnter(editor)) {
+      e.preventDefault();
+      updateNoteToolbarState();
+    }
+  });
+
+  editor.addEventListener('input', (e) => {
+    if (e.inputType === 'insertParagraph') {
+      handleNoteCheckboxInputFallback(editor);
+      updateNoteToolbarState();
+    }
+  });
 });
 
 function insertNoteBullet() {
@@ -7308,7 +7693,7 @@ function insertNoteBullet() {
 
 function insertNoteCheckbox() {
   document.getElementById('noteContentEditor').focus();
-  document.execCommand('insertHTML', false, `<input type="checkbox" class="mx-1 rounded text-amber-500 border-stone-300 focus:ring-0 cursor-pointer inline-block align-middle"> &nbsp;`);
+  document.execCommand('insertHTML', false, `<input type="checkbox" class="${NOTE_CHECKBOX_CLASS}"> &nbsp;`);
 }
 
 function insertNoteQuickData(type) {
