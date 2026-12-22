@@ -5077,18 +5077,19 @@ function renderExpenseWidget() {
   }
 }
 
-// ✏️ [오늘의 지출] 상세 수정 모달 (소분류 단독 표시)
+// ✏️ [오늘의 지출] 상세 수정 모달 (소분류 단독 표시 · Firebase 직결)
 function openEditTodayExpenseModal(idx) {
   const curDate = (typeof currentDate !== 'undefined' && currentDate) ? currentDate : new Date().toISOString().split('T')[0];
-  let dayData = (window.currentDayData && window.currentDayData.date === curDate) ? window.currentDayData : {};
+  const dayData = (window.currentDayData && window.currentDayData.date === curDate) ? window.currentDayData : {};
   const list = Array.isArray(dayData.expenses) ? dayData.expenses : [];
   const item = list[idx];
   if (!item) return;
 
   const cats = typeof getStoredCategories === 'function' ? getStoredCategories() : {};
-  const payMethods = typeof getStoredPayMethods === 'function' ? getStoredPayMethods() : ['현금', '카드', '계좌이체', '간편결제'];
+  const payMethods = typeof getAbPayMethodNames === 'function'
+    ? getAbPayMethodNames()
+    : (typeof getStoredPayMethods === 'function' ? getStoredPayMethods() : ['현금', '카드', '계좌이체', '간편결제']).map(m => typeof m === 'object' ? m.name : m);
 
-  // 대분류 없이 소분류만 모으기
   let subCatList = [];
   Object.keys(cats).forEach(k => {
     (cats[k] || []).forEach(s => {
@@ -5098,7 +5099,11 @@ function openEditTodayExpenseModal(idx) {
   if (subCatList.length === 0) subCatList = ['식재료', '외식', '카페·간식', '쇼핑', '대중교통', '생활', '기타지출'];
 
   const rawCat = item.category || item.subCategory || '';
-  const currentSub = rawCat.includes('/') ? rawCat.split('/').pop().trim() : rawCat;
+  const currentSub = item.subCat || (rawCat.includes('/') ? rawCat.split('/').pop().trim() : rawCat);
+  const currentPayRaw = item.payMethod || item.payment || '';
+  const currentPay = typeof currentPayRaw === 'object' ? (currentPayRaw.name || '') : currentPayRaw;
+  const esc = typeof escapeAbHtml === 'function' ? escapeAbHtml : (s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'));
+  const targetId = item.id !== undefined ? String(item.id) : '';
 
   let modalEl = document.getElementById('modalTodayExpenseEdit');
   if (!modalEl) {
@@ -5117,35 +5122,36 @@ function openEditTodayExpenseModal(idx) {
         <button type="button" onclick="document.getElementById('modalTodayExpenseEdit').remove()" class="text-stone-400 hover:text-stone-600 font-bold text-base">&times;</button>
       </div>
 
+      <input type="hidden" id="editTodayExpId" value="${esc(targetId)}">
       <div class="space-y-2.5 text-xs">
         <div class="grid grid-cols-2 gap-2">
           <div>
             <label class="text-[10px] text-stone-500 font-medium block mb-1">시간</label>
-            <input type="text" id="editTodayExpTime" value="${item.time || ''}" class="w-full border border-stone-200 rounded-lg px-2 py-1 text-stone-800 font-mono text-xs">
+            <input type="text" id="editTodayExpTime" value="${esc(item.time || '')}" onkeyup="if(typeof formatSmartTimeInput==='function') formatSmartTimeInput(this)" maxlength="5" class="w-full border border-stone-200 rounded-lg px-2 py-1 text-stone-800 font-mono text-xs">
           </div>
           <div>
             <label class="text-[10px] text-stone-500 font-medium block mb-1">카테고리</label>
             <select id="editTodayExpCat" class="w-full border border-stone-200 rounded-lg px-2 py-1 text-stone-800 bg-white text-xs">
-              ${subCatList.map(s => `<option value="${s}" ${s === currentSub ? 'selected' : ''}>${s}</option>`).join('')}
+              ${subCatList.map(s => `<option value="${esc(s)}" ${s === currentSub ? 'selected' : ''}>${esc(s)}</option>`).join('')}
             </select>
           </div>
         </div>
 
         <div>
           <label class="text-[10px] text-stone-500 font-medium block mb-1">지출 내용</label>
-          <input type="text" id="editTodayExpTitle" value="${item.title || item.memo || ''}" class="w-full border border-stone-200 rounded-lg px-2 py-1 text-stone-800 text-xs">
+          <input type="text" id="editTodayExpTitle" value="${esc(item.title || item.memo || '')}" class="w-full border border-stone-200 rounded-lg px-2 py-1 text-stone-800 text-xs">
         </div>
 
         <div class="grid grid-cols-2 gap-2">
           <div>
             <label class="text-[10px] text-stone-500 font-medium block mb-1">결제수단</label>
             <select id="editTodayExpPay" class="w-full border border-stone-200 rounded-lg px-2 py-1 text-stone-800 bg-white text-xs">
-            ${payMethods.map(m => `<option value="${m}" ${m === (item.payMethod || item.payment) ? 'selected' : ''}>${m}</option>`).join('')}
+              ${payMethods.map(m => `<option value="${esc(m)}" ${m === currentPay ? 'selected' : ''}>${esc(m)}</option>`).join('')}
             </select>
           </div>
           <div>
             <label class="text-[10px] text-stone-500 font-medium block mb-1">금액 (원)</label>
-            <input type="number" id="editTodayExpAmt" value="${item.amount || 0}" class="w-full border border-stone-200 rounded-lg px-2 py-1 text-stone-800 font-mono font-bold text-xs">
+            <input type="number" id="editTodayExpAmt" value="${esc(item.amount || 0)}" class="w-full border border-stone-200 rounded-lg px-2 py-1 text-stone-800 font-mono font-bold text-xs">
           </div>
         </div>
       </div>
@@ -5158,36 +5164,68 @@ function openEditTodayExpenseModal(idx) {
   `;
 }
 
-// 💾 오늘 지출 수정 내용 저장 & 동기화
-function saveEditedTodayExpense(idx) {
+// 💾 오늘 지출 수정 내용 저장 & Firebase 직결 동기화
+async function saveEditedTodayExpense(idx) {
   const curDate = (typeof currentDate !== 'undefined' && currentDate) ? currentDate : new Date().toISOString().split('T')[0];
-  let dayData = (window.currentDayData && window.currentDayData.date === curDate) ? window.currentDayData : null;
-  if (!dayData || !Array.isArray(dayData.expenses) || !dayData.expenses[idx]) return;
+  const targetId = document.getElementById('editTodayExpId')?.value || '';
+  const newTime = document.getElementById('editTodayExpTime')?.value.trim() || '';
+  const newCat = document.getElementById('editTodayExpCat')?.value || '기타';
+  const newTitle = document.getElementById('editTodayExpTitle')?.value.trim() || '';
+  const newPay = document.getElementById('editTodayExpPay')?.value || '카드';
+  const newAmt = parseFloat(document.getElementById('editTodayExpAmt')?.value) || 0;
 
-  const newTime = document.getElementById('editTodayExpTime').value.trim();
-  const newCat = document.getElementById('editTodayExpCat').value;
-  const newTitle = document.getElementById('editTodayExpTitle').value.trim();
-  const newPay = document.getElementById('editTodayExpPay').value;
-  const newAmt = parseFloat(document.getElementById('editTodayExpAmt').value) || 0;
+  let expenses = [];
+  if (typeof db !== 'undefined' && db) {
+    try {
+      const snap = await db.collection('diary_days').doc(curDate).get();
+      if (snap.exists && Array.isArray(snap.data()?.expenses)) {
+        expenses = [...snap.data().expenses];
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  }
+  if (expenses.length === 0 && window.currentDayData && window.currentDayData.date === curDate && Array.isArray(window.currentDayData.expenses)) {
+    expenses = [...window.currentDayData.expenses];
+  }
 
-  dayData.expenses[idx].time = newTime;
-  dayData.expenses[idx].category = newCat;
-  dayData.expenses[idx].subCategory = newCat;
-  dayData.expenses[idx].title = newTitle;
-  dayData.expenses[idx].memo = newTitle;
-  dayData.expenses[idx].payMethod = newPay;
-  dayData.expenses[idx].payment = newPay;
-  dayData.expenses[idx].amount = newAmt;
+  let realIdx = targetId ? expenses.findIndex(e => String(e.id) === String(targetId)) : idx;
+  if (realIdx < 0 || !expenses[realIdx]) realIdx = idx;
+  if (!expenses[realIdx]) return;
 
-  if (typeof saveDayDataLocal === 'function') saveDayDataLocal(curDate, dayData);
-  if (typeof syncDayDataToFirebase === 'function') syncDayDataToFirebase(curDate, dayData);
+  const cats = typeof getStoredCategories === 'function' ? getStoredCategories() : {};
+  const matchedMain = Object.keys(cats).find(k => (cats[k] || []).includes(newCat)) || expenses[realIdx].mainCat || '기타';
+
+  expenses[realIdx] = {
+    ...expenses[realIdx],
+    date: curDate,
+    time: newTime,
+    mainCat: matchedMain,
+    subCat: newCat,
+    category: `${matchedMain}/${newCat}`,
+    subCategory: newCat,
+    title: newTitle || newCat,
+    memo: newTitle || newCat,
+    payMethod: newPay,
+    payment: newPay,
+    amount: newAmt
+  };
+  expenses.sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+
+  if (typeof syncAbExpenseToCaches === 'function') syncAbExpenseToCaches(curDate, expenses);
+  if (typeof db !== 'undefined' && db) {
+    await db.collection('diary_days').doc(curDate).set({ expenses }, { merge: true }).catch(console.error);
+  }
 
   document.getElementById('modalTodayExpenseEdit')?.remove();
   if (typeof renderExpenseWidget === 'function') renderExpenseWidget();
+  if (typeof renderAccountBookCalendar === 'function') renderAccountBookCalendar();
+  if (typeof renderBudgetDashboard === 'function') renderBudgetDashboard();
+  if (typeof renderAccountBookBudget === 'function') renderAccountBookBudget();
 }
 
-// 💸 오늘 페이지 지출 새 항목 추가 (가계부 서랍 데이터 규격 완벽 통합!)
-function addExpenseEntry() {
+// 💸 오늘 페이지 지출 새 항목 추가 (Firebase 직결 · 기존 내역 보존)
+async function addExpenseEntry() {
   const timeInput = document.getElementById('expenseTimeInput');
   const mainSelect = document.getElementById('expenseMainCatSelect');
   const subSelect = document.getElementById('expenseSubCatSelect');
@@ -5202,97 +5240,95 @@ function addExpenseEntry() {
     return;
   }
 
+  const curDate = (typeof currentDate !== 'undefined' && currentDate) ? currentDate : new Date().toISOString().split('T')[0];
   const mainCatVal = mainSelect?.value || '기타';
   const subCatVal = subSelect?.value || '일반';
   const payVal = paySelect?.value || '카드';
   const title = (itemInput?.value || '').trim() || subCatVal;
-  
-  const newEntry = {
-    id: 'exp_' + Date.now(),
-    time: timeInput?.value || '00:00',
-    mainCat: mainCatVal,
-    subCat: subCatVal, // 기존 호환성 유지
-    category: `${mainCatVal}/${subCatVal}`, // 서랍장 호환용 1
-    subCategory: subCatVal, // 서랍장 호환용 2
-    payMethod: payVal,
-    payment: payVal, // 서랍장 호환용 3
-    title: title,
-    memo: title, // 서랍장 호환용 4
-    amount: amount
-  };
+  const timeVal = timeInput?.value || '00:00';
 
-  const curDate = (typeof currentDate !== 'undefined' && currentDate) ? currentDate : new Date().toISOString().split('T')[0];
-  const key = 'mingle_day_' + curDate;
-  let dayData = {};
-  try {
-    const stored = localStorage.getItem(key);
-    dayData = stored ? JSON.parse(stored) : {};
-  } catch(e) {
-    dayData = {};
-  }
-
-  if (!Array.isArray(dayData.expenses)) {
-    dayData.expenses = [];
-  }
-  dayData.expenses.push(newEntry);
-
-  // 시간순 정렬
-  dayData.expenses.sort((a, b) => (a.time || '').localeCompare(b.time || ''));
-
-  // 로컬 & 파이어베이스 저장
-  localStorage.setItem(key, JSON.stringify(dayData));
-  if (typeof saveDayDataLocal === 'function') {
-    try { saveDayDataLocal(curDate, dayData); } catch(e) {}
-  }
-  if (window.currentDayData) window.currentDayData.expenses = dayData.expenses;
-
-  if (typeof db !== 'undefined' && db) {
-    db.collection('diary_days').doc(curDate).set({
-      expenses: dayData.expenses
-    }, { merge: true }).catch(err => console.error(err));
-  }
-
-  // 화면 갱신
-  if (typeof renderExpenseWidget === 'function') renderExpenseWidget();
-  if (typeof renderAccountBookCalendar === 'function') renderAccountBookCalendar();
-
-  // 인풋 초기화
   if (itemInput) itemInput.value = '';
   if (amountInput) amountInput.value = '';
   if (typeof setExpenseNowTime === 'function') setExpenseNowTime();
+
+  const newEntry = {
+    id: 'exp_' + Date.now(),
+    date: curDate,
+    time: timeVal,
+    mainCat: mainCatVal,
+    subCat: subCatVal,
+    category: `${mainCatVal}/${subCatVal}`,
+    subCategory: subCatVal,
+    payMethod: payVal,
+    payment: payVal,
+    title: title,
+    memo: title,
+    amount: amount
+  };
+
+  let expenses = [];
+  if (typeof db !== 'undefined' && db) {
+    try {
+      const snap = await db.collection('diary_days').doc(curDate).get();
+      if (snap.exists && Array.isArray(snap.data()?.expenses)) {
+        expenses = [...snap.data().expenses];
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  } else if (window.currentDayData && window.currentDayData.date === curDate && Array.isArray(window.currentDayData.expenses)) {
+    expenses = [...window.currentDayData.expenses];
+  }
+
+  expenses.push(newEntry);
+  expenses.sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+
+  if (typeof syncAbExpenseToCaches === 'function') syncAbExpenseToCaches(curDate, expenses);
+  if (typeof db !== 'undefined' && db) {
+    await db.collection('diary_days').doc(curDate).set({ expenses }, { merge: true }).catch(console.error);
+  }
+
+  if (typeof renderExpenseWidget === 'function') renderExpenseWidget();
+  if (typeof renderAccountBookCalendar === 'function') renderAccountBookCalendar();
+  if (typeof renderBudgetDashboard === 'function') renderBudgetDashboard();
+  if (typeof renderAccountBookBudget === 'function') renderAccountBookBudget();
 }
 
-// 지출 항목 삭제
-function deleteExpenseEntry(idx) {
+// 🗑️ 오늘 페이지 지출 항목 삭제 (Firebase 직결)
+async function deleteExpenseEntry(idx) {
   const curDate = (typeof currentDate !== 'undefined' && currentDate) ? currentDate : new Date().toISOString().split('T')[0];
-  const key = 'mingle_day_' + curDate;
-  let dayData = {};
-  try {
-    const stored = localStorage.getItem(key);
-    dayData = stored ? JSON.parse(stored) : {};
-  } catch(e) {
-    dayData = {};
+  const curList = (window.currentDayData && window.currentDayData.date === curDate && Array.isArray(window.currentDayData.expenses))
+    ? window.currentDayData.expenses
+    : [];
+  const targetId = curList[idx]?.id !== undefined ? String(curList[idx].id) : '';
+
+  let expenses = [];
+  if (typeof db !== 'undefined' && db) {
+    try {
+      const snap = await db.collection('diary_days').doc(curDate).get();
+      if (snap.exists && Array.isArray(snap.data()?.expenses)) {
+        expenses = [...snap.data().expenses];
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  } else {
+    expenses = [...curList];
   }
 
-  if (Array.isArray(dayData.expenses)) {
-    dayData.expenses.splice(idx, 1);
-    localStorage.setItem(key, JSON.stringify(dayData));
-    if (typeof saveDayDataLocal === 'function') {
-      try { saveDayDataLocal(curDate, dayData); } catch(e) {}
-    }
-    if (window.currentDayData) window.currentDayData.expenses = dayData.expenses;
+  const realIdx = targetId ? expenses.findIndex(e => String(e.id) === targetId) : idx;
+  if (realIdx < 0 || realIdx >= expenses.length) return;
+  expenses.splice(realIdx, 1);
 
-    // 파이어베이스 즉시 동기화 삭제 반영
-    if (typeof db !== 'undefined' && db) {
-      db.collection('diary_days').doc(curDate).set({
-        expenses: dayData.expenses
-      }, { merge: true }).catch(err => console.error(err));
-    }
-
-    if (typeof renderExpenseWidget === 'function') renderExpenseWidget();
-    if (typeof renderTodayExpenses === 'function') renderTodayExpenses();
-    if (typeof renderAccountBookCalendar === 'function') renderAccountBookCalendar();
+  if (typeof syncAbExpenseToCaches === 'function') syncAbExpenseToCaches(curDate, expenses);
+  if (typeof db !== 'undefined' && db) {
+    await db.collection('diary_days').doc(curDate).set({ expenses }, { merge: true }).catch(console.error);
   }
+
+  if (typeof renderExpenseWidget === 'function') renderExpenseWidget();
+  if (typeof renderAccountBookCalendar === 'function') renderAccountBookCalendar();
+  if (typeof renderBudgetDashboard === 'function') renderBudgetDashboard();
+  if (typeof renderAccountBookBudget === 'function') renderAccountBookBudget();
 }
 
 // ==========================================
@@ -6820,7 +6856,7 @@ function updateTodaySpecialBanner() {
 
   let holidayName = (typeof KR_HOLIDAYS !== 'undefined') ? (KR_HOLIDAYS[`${mStr}-${dStr}`] || KR_HOLIDAYS[currentDate] || '') : '';
   const completedTickets = JSON.parse(localStorage.getItem('mingle_completed_tickets') || '[]').map(String);
-  const fixedExpenses = JSON.parse(localStorage.getItem('mingle_fixed_expenses') || '[]');
+  const fixedExpenses = typeof getStoredFixedExpenses === 'function' ? getStoredFixedExpenses() : [];
 
   const blocks = [];
 
@@ -8640,58 +8676,916 @@ function saveEditedAccountBookExpenseSafe() {
 }
 
 // ==========================================
-// 🚑 일일페이지 위젯 결제수단 [object Object] 표시 버그 수정
+// ☁️ 가계부 100% Firebase 직결 통합 엔진 (내역·설정·예산·고정지출 실시간 동기화)
 // ==========================================
+window.mingleAbDaysCache = window.mingleAbDaysCache || {};
+window.mingleAbMonthUnsubs = window.mingleAbMonthUnsubs || {};
+window.mingleAbCategories = window.mingleAbCategories || null;
+window.mingleAbCategoriesLoaded = window.mingleAbCategoriesLoaded || false;
+window.mingleAbPayMethods = window.mingleAbPayMethods || null;
+window.mingleAbPayMethodsDocExists = window.mingleAbPayMethodsDocExists || false;
+window.mingleAbBudgetGroups = window.mingleAbBudgetGroups || null;
+window.mingleAbFixedExpenses = window.mingleAbFixedExpenses || [];
+window.mingleAbMonthlyBudget = window.mingleAbMonthlyBudget !== undefined ? window.mingleAbMonthlyBudget : 1000000;
+window._abSettingsSubscribed = window._abSettingsSubscribed || false;
 
-// 기존에 만들었던 '위젯 카테고리 갱신 함수'를 업그레이드! (결제수단까지 싹 고침)
+function escapeAbHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function escapeAbJs(str) {
+  return String(str || '')
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/"/g, '&quot;')
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n');
+}
+
+function getAbYm(year, month) {
+  return `${year}-${String(month).padStart(2, '0')}`;
+}
+
+function sortAbExpensesByTime(list) {
+  return [...(Array.isArray(list) ? list : [])].sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
+}
+
+function normalizeAbPayMethodList(raw) {
+  const fallback = [
+    { name: '현금', target: 0 },
+    { name: '카드', target: 0 },
+    { name: '계좌이체', target: 0 },
+    { name: '간편결제', target: 0 }
+  ];
+  if (!Array.isArray(raw) || raw.length === 0) return fallback;
+  return raw.map(p => (typeof p === 'string' ? { name: p, target: 0 } : { name: String(p.name || ''), target: Number(p.target) || 0 }))
+    .filter(p => p.name);
+}
+
+function getAbPayMethodNames() {
+  return getStoredPayMethods().map(p => (typeof p === 'object' ? p.name : String(p))).filter(Boolean);
+}
+
+function syncAbExpenseToCaches(dateStr, expenses) {
+  const nextArr = Array.isArray(expenses) ? expenses : [];
+  window.mingleAbDaysCache[dateStr] = {
+    ...(window.mingleAbDaysCache[dateStr] || {}),
+    date: dateStr,
+    expenses: nextArr
+  };
+  if (window.mingleCalDaysCache && window.mingleCalDaysCache[dateStr]) {
+    window.mingleCalDaysCache[dateStr].expenses = nextArr;
+  }
+  if (window.mingleAllDiaryDaysCache && window.mingleAllDiaryDaysCache[dateStr]) {
+    window.mingleAllDiaryDaysCache[dateStr].expenses = nextArr;
+  }
+  if (window.currentDayData && window.currentDayData.date === dateStr) {
+    window.currentDayData.expenses = nextArr;
+  }
+}
+
+function ensureAbMonthSubscribed(year, month) {
+  if (typeof db === 'undefined' || !db || !year || !month) return;
+  const ym = getAbYm(year, month);
+  if (window.mingleAbMonthUnsubs[ym]) return;
+
+  window.mingleAbMonthUnsubs[ym] = db.collection('diary_days')
+    .where(firebase.firestore.FieldPath.documentId(), '>=', `${ym}-01`)
+    .where(firebase.firestore.FieldPath.documentId(), '<=', `${ym}-31`)
+    .onSnapshot(snapshot => {
+      Object.keys(window.mingleAbDaysCache).forEach(k => {
+        if (k.startsWith(ym + '-')) delete window.mingleAbDaysCache[k];
+      });
+      snapshot.forEach(doc => {
+        const d = doc.data() || {};
+        window.mingleAbDaysCache[doc.id] = { ...d, date: doc.id };
+        if (window.currentDayData && window.currentDayData.date === doc.id && Array.isArray(d.expenses)) {
+          window.currentDayData.expenses = d.expenses;
+        }
+      });
+      if (typeof renderAccountBookCalendar === 'function') renderAccountBookCalendar();
+      if (typeof renderBudgetDashboard === 'function') renderBudgetDashboard();
+      if (typeof renderAccountBookBudget === 'function') renderAccountBookBudget();
+      if (typeof renderExpenseWidget === 'function') renderExpenseWidget();
+    }, err => console.error('가계부 월별 구독 오류:', err));
+}
+
+function syncMonthlyExpensesFromFirebase(year, month) {
+  ensureAbMonthSubscribed(year, month);
+}
+
+// ⚙️ 설정 Getter / Setter (100% Firebase + 메모리 캐시)
+function getStoredCategories() {
+  const src = (window.mingleAbCategories && Object.keys(window.mingleAbCategories).length > 0)
+    ? window.mingleAbCategories
+    : (window.DEFAULT_EXPENSE_CATS || {
+        '식비': ['식재료', '외식', '커피/간식'],
+        '생활비': ['생필품', '공과금', '주거비'],
+        '교통': ['대중교통', '택시', '주유'],
+        '쇼핑': ['의류', '뷰티', '기타'],
+        '문화/여가': ['영화/도서', '여행', '모임'],
+        '의료/건강': ['병원', '약국', '운동'],
+        '가족': ['부모님', '반려동물'],
+        '기타': ['기타']
+      });
+  const ordered = {};
+  const orderArr = Array.isArray(src._order) ? src._order : Object.keys(src).filter(k => k !== '_order');
+  orderArr.forEach(k => {
+    if (k !== '_order' && Array.isArray(src[k])) ordered[k] = src[k];
+  });
+  Object.keys(src).forEach(k => {
+    if (k !== '_order' && !ordered[k] && Array.isArray(src[k])) ordered[k] = src[k];
+  });
+  return Object.keys(ordered).length > 0 ? ordered : { '기타': ['기타'] };
+}
+
+function saveStoredCategories(cats) {
+  const saveObj = { ...cats, _order: Object.keys(cats) };
+  window.mingleAbCategories = saveObj;
+  window.mingleAbCategoriesLoaded = true;
+  if (typeof db !== 'undefined' && db) {
+    db.collection('account_book_settings').doc('categories').set(saveObj).catch(console.error);
+  }
+  refreshExpenseWidgetDropdowns();
+  if (typeof renderSettingCategoryFullList === 'function') renderSettingCategoryFullList();
+}
+
+function getStoredPayMethods() {
+  return normalizeAbPayMethodList(window.mingleAbPayMethods);
+}
+
+function saveStoredPayMethods(methods) {
+  const normalized = normalizeAbPayMethodList(methods);
+  window.mingleAbPayMethods = normalized;
+  window.mingleAbPayMethodsDocExists = true;
+  if (typeof db !== 'undefined' && db) {
+    db.collection('account_book_settings').doc('pay_methods').set({ methods: normalized }, { merge: true }).catch(console.error);
+  }
+  if (typeof renderSettingPayMethods === 'function') renderSettingPayMethods();
+  refreshExpenseWidgetDropdowns();
+}
+
+function getBudgetGroups() {
+  if (Array.isArray(window.mingleAbBudgetGroups)) return window.mingleAbBudgetGroups;
+  return [
+    { id: 'g1', name: '생활비 (식비/생활)', amount: 500000, mainCats: ['식비', '생활비'] },
+    { id: 'g2', name: '취미/여가 (쇼핑/문화)', amount: 200000, mainCats: ['쇼핑', '문화/여가'] }
+  ];
+}
+
+function saveBudgetGroups(groups) {
+  window.mingleAbBudgetGroups = groups;
+  renderAccountBookBudget();
+  if (typeof db !== 'undefined' && db) {
+    db.collection('account_book_settings').doc('master').set({ budgetGroups: groups }, { merge: true }).catch(console.error);
+  }
+}
+
+function getStoredFixedExpenses() {
+  return Array.isArray(window.mingleAbFixedExpenses) ? window.mingleAbFixedExpenses : [];
+}
+
+function saveStoredFixedExpenses(list) {
+  window.mingleAbFixedExpenses = Array.isArray(list) ? list : [];
+  if (typeof renderAccountBookFixed === 'function') renderAccountBookFixed();
+  if (typeof checkFixedExpenseAlerts === 'function') checkFixedExpenseAlerts();
+  if (typeof updateTodaySpecialBanner === 'function') updateTodaySpecialBanner();
+  if (typeof db !== 'undefined' && db) {
+    db.collection('account_book_settings').doc('master').set({ fixedExpenses: window.mingleAbFixedExpenses }, { merge: true }).catch(console.error);
+  }
+}
+
+// ☁️ 통합 설정 구독 (categories + pay_methods + master)
+function subscribeAccountBookSettings() {
+  if (typeof db === 'undefined' || !db || window._abSettingsSubscribed) return;
+  window._abSettingsSubscribed = true;
+
+  unsubscribeAbCategories = db.collection('account_book_settings').doc('categories').onSnapshot(doc => {
+    window.mingleAbCategoriesLoaded = true;
+    if (doc.exists && Object.keys(doc.data() || {}).length > 0) {
+      window.mingleAbCategories = doc.data();
+    }
+    const sel = document.getElementById('settingMainCatSelect');
+    const modal = document.getElementById('modalExpenseCategorySetting');
+    if (sel && modal && !modal.classList.contains('hidden')) {
+      const cats = getStoredCategories();
+      const curVal = sel.value;
+      sel.innerHTML = Object.keys(cats).map(k => `<option value="${escapeAbHtml(k)}">${escapeAbHtml(k)}</option>`).join('');
+      if (cats[curVal]) sel.value = curVal;
+      if (typeof renderSettingSubCats === 'function') renderSettingSubCats();
+      if (typeof renderSettingCategoryFullList === 'function') renderSettingCategoryFullList();
+    }
+    refreshExpenseWidgetDropdowns();
+  }, err => console.error('카테고리 동기화 에러:', err));
+
+  db.collection('account_book_settings').doc('pay_methods').onSnapshot(doc => {
+    if (doc.exists && Array.isArray(doc.data()?.methods)) {
+      window.mingleAbPayMethodsDocExists = true;
+      window.mingleAbPayMethods = normalizeAbPayMethodList(doc.data().methods);
+    }
+    if (typeof renderSettingPayMethods === 'function') renderSettingPayMethods();
+    refreshExpenseWidgetDropdowns();
+  }, err => console.error('결제수단 동기화 에러:', err));
+
+  unsubscribeAbMaster = db.collection('account_book_settings').doc('master').onSnapshot(doc => {
+    if (doc.exists) {
+      const data = doc.data() || {};
+      if (Array.isArray(data.budgetGroups)) {
+        window.mingleAbBudgetGroups = data.budgetGroups;
+      }
+      if (Array.isArray(data.fixedExpenses)) {
+        window.mingleAbFixedExpenses = data.fixedExpenses;
+      }
+      if (data.monthlyBudgetTarget !== undefined && data.monthlyBudgetTarget !== null) {
+        window.mingleAbMonthlyBudget = parseInt(data.monthlyBudgetTarget, 10) || 0;
+      }
+      if (!window.mingleAbPayMethodsDocExists && Array.isArray(data.payMethods) && data.payMethods.length > 0) {
+        window.mingleAbPayMethods = normalizeAbPayMethodList(data.payMethods);
+        if (typeof renderSettingPayMethods === 'function') renderSettingPayMethods();
+        refreshExpenseWidgetDropdowns();
+      }
+    }
+    if (typeof renderAccountBookBudget === 'function') renderAccountBookBudget();
+    if (typeof renderAccountBookFixed === 'function') renderAccountBookFixed();
+    if (typeof checkFixedExpenseAlerts === 'function') checkFixedExpenseAlerts();
+    if (typeof updateTodaySpecialBanner === 'function') updateTodaySpecialBanner();
+    const bgModal = document.getElementById('modalBudgetGroupManage');
+    if (bgModal && !bgModal.classList.contains('hidden') && typeof renderBudgetGroupManageList === 'function') {
+      renderBudgetGroupManageList();
+    }
+  }, err => console.error('가계부 설정 동기화 에러:', err));
+
+  const initY = window.abCurrentYear || new Date().getFullYear();
+  const initM = window.abCurrentMonth || (new Date().getMonth() + 1);
+  ensureAbMonthSubscribed(initY, initM);
+}
+
+// 위젯 드롭다운 갱신 (대분류·소분류·결제수단)
 function refreshExpenseWidgetDropdowns() {
-  // 1. 대분류/소분류 갱신
   const mainSel = document.getElementById('expenseMainCatSelect');
   const subSel = document.getElementById('expenseSubCatSelect');
   if (mainSel && subSel) {
-    const cats = typeof getStoredCategories === 'function' ? getStoredCategories() : (window.DEFAULT_EXPENSE_CATS || {});
+    const cats = getStoredCategories();
     const mainKeys = Object.keys(cats);
-    
     const currentMain = mainSel.value || mainKeys[0];
-    mainSel.innerHTML = mainKeys.map(k => `<option value="${k}">${k}</option>`).join('');
+    mainSel.innerHTML = mainKeys.map(k => `<option value="${escapeAbHtml(k)}">${escapeAbHtml(k)}</option>`).join('');
     if (mainKeys.includes(currentMain)) mainSel.value = currentMain;
     else mainSel.value = mainKeys[0];
 
     const subKeys = cats[mainSel.value] || ['기타'];
     const currentSub = subSel.value;
-    subSel.innerHTML = subKeys.map(k => `<option value="${k}">${k}</option>`).join('');
+    subSel.innerHTML = subKeys.map(k => `<option value="${escapeAbHtml(k)}">${escapeAbHtml(k)}</option>`).join('');
     if (subKeys.includes(currentSub)) subSel.value = currentSub;
     else subSel.value = subKeys[0];
   }
 
-  // 2. 💡 결제수단 갱신 (이게 누락돼서 [object Object]가 떴었음!)
   const paySel = document.getElementById('expensePayMethodSelect');
   if (paySel) {
-    const rawPayMethods = typeof getStoredPayMethods === 'function' ? getStoredPayMethods() : [{name:'현금'}, {name:'카드'}, {name:'계좌이체'}, {name:'간편결제'}];
-    // 객체에서 이름(name)만 쏙 뽑아내기
-    const payMethodNames = rawPayMethods.map(p => typeof p === 'object' ? p.name : p);
-    
+    const names = getAbPayMethodNames();
     const currentPay = paySel.value;
-    paySel.innerHTML = payMethodNames.map(m => `<option value="${m}">${m}</option>`).join('');
-    
-    if (payMethodNames.includes(currentPay)) paySel.value = currentPay;
-    else if (payMethodNames.length > 0) paySel.value = payMethodNames[0];
+    paySel.innerHTML = names.map(m => `<option value="${escapeAbHtml(m)}">${escapeAbHtml(m)}</option>`).join('');
+    if (names.includes(currentPay)) paySel.value = currentPay;
+    else if (names.length > 0) paySel.value = names[0];
   }
 }
 
-// 결제수단 설정이 변경될 때, 위젯 쪽 셀렉트박스도 즉시 새로고침되도록 함수 덮어쓰기
-saveStoredPayMethods = function(methods) {
-  localStorage.setItem('mingle_expense_pay_methods', JSON.stringify(methods));
-  if (typeof db !== 'undefined' && db) {
-    db.collection('account_book_settings').doc('pay_methods').set({ methods }).catch(e=>console.error(e));
-  }
-  if (typeof renderSettingPayMethods === 'function') renderSettingPayMethods();
-  refreshExpenseWidgetDropdowns(); // 위젯 결제수단도 즉시 반영!
-};
+function refreshPayMethodSelects() {
+  refreshExpenseWidgetDropdowns();
+}
 
-// 화면 켜질 때 [object Object] 뜬 거 싹 지우고 예쁘게 다시 그려주기
-document.addEventListener('DOMContentLoaded', refreshExpenseWidgetDropdowns);
-setTimeout(refreshExpenseWidgetDropdowns, 500); 
+// 📊 월별 지출 집계 (메모리 캐시 직결)
+function getMonthExpensesData(year, month) {
+  const result = { dailyTotals: {}, monthTotal: 0, totalCount: 0, catTotals: {}, payTotals: {} };
+  const prefix = `${getAbYm(year, month)}-`;
+
+  Object.keys(window.mingleAbDaysCache || {}).forEach(dateStr => {
+    if (!dateStr.startsWith(prefix)) return;
+    const dayData = window.mingleAbDaysCache[dateStr] || {};
+    const expenses = Array.isArray(dayData.expenses) ? dayData.expenses : [];
+    let daySum = 0;
+    expenses.forEach(item => {
+      const amt = Number(item.amount) || 0;
+      daySum += amt;
+      result.monthTotal += amt;
+      result.totalCount += 1;
+      const main = item.mainCat || (item.category && item.category.includes('/') ? item.category.split('/')[0].trim() : '기타');
+      result.catTotals[main] = (result.catTotals[main] || 0) + amt;
+      const payRaw = item.payMethod || item.payment || '기타';
+      const pay = typeof payRaw === 'object' ? (payRaw.name || '기타') : payRaw;
+      result.payTotals[pay] = (result.payTotals[pay] || 0) + amt;
+    });
+    if (daySum > 0) result.dailyTotals[dateStr] = daySum;
+  });
+  return result;
+}
+
+// 📅 가계부 달력 & 일별 목록
+function changeAccountBookMonth(delta) {
+  window.abCurrentMonth += delta;
+  if (window.abCurrentMonth < 1) {
+    window.abCurrentMonth = 12;
+    window.abCurrentYear -= 1;
+  } else if (window.abCurrentMonth > 12) {
+    window.abCurrentMonth = 1;
+    window.abCurrentYear += 1;
+  }
+  ensureAbMonthSubscribed(window.abCurrentYear, window.abCurrentMonth);
+  renderAccountBookCalendar();
+}
+
+function renderAccountBookCalendar() {
+  const y = window.abCurrentYear || new Date().getFullYear();
+  const m = window.abCurrentMonth || (new Date().getMonth() + 1);
+  ensureAbMonthSubscribed(y, m);
+  const monthData = getMonthExpensesData(y, m);
+
+  const badge = document.getElementById('accountBookMonthBadge');
+  if (badge) badge.innerText = `${y}년 ${m}월`;
+  const title = document.getElementById('abCalendarMonthTitle');
+  if (title) title.innerText = `${y}.${String(m).padStart(2, '0')}`;
+  const totalEl = document.getElementById('abMonthTotalExpense');
+  if (totalEl) totalEl.innerText = `${monthData.monthTotal.toLocaleString()}원`;
+  const countBadge = document.getElementById('abMonthCountBadge');
+  if (countBadge) countBadge.innerText = `총 ${monthData.totalCount}건 기록`;
+
+  const grid = document.getElementById('abCalendarGrid');
+  if (!grid) return;
+  grid.innerHTML = '';
+
+  const firstDayIndex = new Date(y, m - 1, 1).getDay();
+  const lastDate = new Date(y, m, 0).getDate();
+
+  for (let b = 0; b < firstDayIndex; b++) {
+    const emptyCell = document.createElement('div');
+    emptyCell.className = 'h-12';
+    grid.appendChild(emptyCell);
+  }
+
+  for (let d = 1; d <= lastDate; d++) {
+    const dateStr = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const dayTotal = monthData.dailyTotals[dateStr] || 0;
+    const isSelected = window.abSelectedDate === dateStr;
+
+    const cell = document.createElement('div');
+    cell.onclick = () => {
+      window.abSelectedDate = dateStr;
+      renderAccountBookCalendar();
+    };
+    const borderClass = isSelected ? 'border-amber-500 bg-amber-50/50 font-bold' : 'border-stone-100 hover:border-stone-300 bg-white';
+    cell.className = `h-12 border rounded-lg p-0.5 flex flex-col justify-between cursor-pointer transition text-left ${borderClass}`;
+    cell.innerHTML = `
+      <span class="text-[10px] text-stone-600 leading-none pl-0.5">${d}</span>
+      ${dayTotal > 0 ? `<span class="text-[9px] font-mono font-semibold text-rose-600 truncate text-right pr-0.5 leading-none">-${dayTotal >= 10000 ? Math.round(dayTotal / 10000) + '만' : dayTotal.toLocaleString()}</span>` : '<span class="h-2"></span>'}
+    `;
+    grid.appendChild(cell);
+  }
+
+  renderSelectedDayExpenses();
+}
+
+function renderSelectedDayExpenses() {
+  const targetDate = window.abSelectedDate;
+  const labelEl = document.getElementById('abSelectedDateLabel');
+  const totalEl = document.getElementById('abSelectedDateTotal');
+  const listEl = document.getElementById('abDayExpenseList');
+  if (!listEl || !targetDate) return;
+
+  if (labelEl) {
+    const parts = targetDate.split('-');
+    labelEl.innerText = `${parseInt(parts[1], 10)}월 ${parseInt(parts[2], 10)}일`;
+  }
+  if (totalEl) {
+    totalEl.innerHTML = `<button type="button" onclick="openAddAccountBookExpenseModal('${escapeAbJs(targetDate)}')" class="text-xs font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200/80 px-2.5 py-1 rounded-xl transition shadow-2xs">+ 지출 추가</button>`;
+  }
+
+  const parts = targetDate.split('-');
+  if (parts.length === 3) ensureAbMonthSubscribed(parseInt(parts[0], 10), parseInt(parts[1], 10));
+
+  const dayData = window.mingleAbDaysCache[targetDate]
+    || ((window.currentDayData && window.currentDayData.date === targetDate) ? window.currentDayData : {});
+  const expenses = sortAbExpensesByTime(dayData.expenses);
+  listEl.innerHTML = '';
+  let sum = 0;
+
+  if (expenses.length === 0) {
+    listEl.innerHTML = '<p class="text-[11px] text-stone-300 italic text-center py-3">지출 내역이 없습니다 ✨</p>';
+    return;
+  }
+
+  expenses.forEach((item, idx) => {
+    const amt = Number(item.amount) || 0;
+    sum += amt;
+    const rawCat = item.category || item.subCategory || '';
+    const displaySubCat = item.subCat || (rawCat.includes('/') ? rawCat.split('/').pop().trim() : (rawCat || '기타'));
+    const payRaw = item.payMethod || item.payment || '카드';
+    const displayPay = typeof payRaw === 'object' ? (payRaw.name || '카드') : payRaw;
+    const itemIdJs = escapeAbJs(item.id !== undefined ? String(item.id) : '');
+
+    const row = document.createElement('div');
+    row.className = 'flex items-center justify-between bg-stone-50 border border-stone-150 rounded-xl px-2.5 py-1.5 hover:bg-stone-100/70 cursor-pointer transition text-xs';
+    row.onclick = () => openEditAccountBookExpenseModal(targetDate, idx, item.id !== undefined ? String(item.id) : null);
+    row.innerHTML = `
+      <div class="flex items-center gap-1.5 min-w-0 flex-1">
+        <span class="font-mono text-[10px] text-stone-400 shrink-0">${escapeAbHtml(item.time || '--:--')}</span>
+        <span class="px-1.5 py-0.5 rounded bg-amber-100/60 text-amber-800 text-[10px] font-medium border border-amber-200/50 shrink-0">${escapeAbHtml(displaySubCat)}</span>
+        <span class="truncate font-medium text-stone-800">${escapeAbHtml(item.title || item.memo || '지출')}</span>
+        <span class="text-[10px] text-stone-400 shrink-0">(${escapeAbHtml(displayPay)})</span>
+      </div>
+      <div class="flex items-center gap-1.5 shrink-0 ml-2">
+        <span class="font-mono font-bold text-stone-900">${amt.toLocaleString()}원</span>
+        <button type="button" onclick="event.stopPropagation(); deleteAccountBookExpenseEntry('${escapeAbJs(targetDate)}', ${idx}, '${itemIdJs}')" class="text-stone-300 hover:text-rose-500 font-bold px-1 text-sm leading-none" title="삭제">&times;</button>
+      </div>
+    `;
+    listEl.appendChild(row);
+  });
+
+  const totalRow = document.createElement('div');
+  totalRow.className = 'flex items-center justify-between pt-2 border-t border-dashed border-stone-200 text-xs px-1 text-stone-500 font-medium';
+  totalRow.innerHTML = `
+    <span>일별 합계</span>
+    <span class="font-mono font-bold text-stone-900 text-sm">${sum.toLocaleString()}원</span>
+  `;
+  listEl.appendChild(totalRow);
+}
+
+// 🗓️ 전체 리스트 타임라인 뷰
+function changeBudgetListMonth(delta) {
+  budgetListMonth += delta;
+  if (budgetListMonth < 1) { budgetListMonth = 12; budgetListYear--; }
+  else if (budgetListMonth > 12) { budgetListMonth = 1; budgetListYear++; }
+  ensureAbMonthSubscribed(budgetListYear, budgetListMonth);
+  renderBudgetDashboard();
+}
+
+function renderBudgetDashboard() {
+  const container = document.getElementById('budgetList');
+  if (!container) return;
+
+  const y = budgetListYear;
+  const m = budgetListMonth;
+  ensureAbMonthSubscribed(y, m);
+  const prefix = `${getAbYm(y, m)}-`;
+
+  let allItems = [];
+  let monthTotalSum = 0;
+  Object.keys(window.mingleAbDaysCache || {}).forEach(dateStr => {
+    if (!dateStr.startsWith(prefix)) return;
+    const dayData = window.mingleAbDaysCache[dateStr] || {};
+    (Array.isArray(dayData.expenses) ? dayData.expenses : []).forEach(e => {
+      allItems.push({ ...e, _date: dateStr });
+      monthTotalSum += Number(e.amount) || 0;
+    });
+  });
+
+  allItems.sort((a, b) => {
+    const dateA = a.date || a._date;
+    const dateB = b.date || b._date;
+    if (dateB !== dateA) return dateB.localeCompare(dateA);
+    return String(b.time || '').localeCompare(String(a.time || ''));
+  });
+
+  let html = `
+    <div class="flex items-center justify-between bg-white border border-stone-200 rounded-xl p-2.5 mb-2 shadow-2xs">
+      <button type="button" onclick="changeBudgetListMonth(-1)" class="p-1 px-3 text-stone-400 hover:text-stone-700 font-bold bg-stone-50 rounded-lg">◀</button>
+      <div class="text-center">
+        <div class="font-bold text-stone-800 text-sm">${y}년 ${m}월</div>
+        <div class="text-[11px] text-rose-600 font-bold font-mono">총 -${monthTotalSum.toLocaleString()}원</div>
+      </div>
+      <button type="button" onclick="changeBudgetListMonth(1)" class="p-1 px-3 text-stone-400 hover:text-stone-700 font-bold bg-stone-50 rounded-lg">▶</button>
+    </div>
+  `;
+
+  if (allItems.length === 0) {
+    html += `<div class="bg-stone-50 rounded-xl p-6 text-center text-stone-400 text-xs border border-stone-200 mt-2"><p>${m}월 지출 내역이 없어요 🌿</p></div>`;
+  } else {
+    html += `<div class="space-y-2 mt-2">`;
+    let lastDate = '';
+    allItems.forEach(item => {
+      const itemDate = item.date || item._date;
+      if (lastDate !== itemDate) {
+        const parts = itemDate.split('-');
+        html += `<div class="text-[10px] font-bold text-stone-500 mt-4 mb-1 pl-1">${parseInt(parts[1], 10)}월 ${parseInt(parts[2], 10)}일</div>`;
+        lastDate = itemDate;
+      }
+      const rawCat = item.category || item.subCategory || '';
+      const displaySubCat = item.subCat || (rawCat.includes('/') ? rawCat.split('/').pop().trim() : (rawCat || '기타'));
+      const payRaw = item.payMethod || item.payment || '';
+      const displayPay = typeof payRaw === 'object' ? (payRaw.name || '') : payRaw;
+      const itemIdJs = escapeAbJs(item.id !== undefined ? String(item.id) : '');
+
+      html += `
+        <div onclick="openEditAccountBookExpenseModal('${escapeAbJs(itemDate)}', 0, '${itemIdJs}')" class="p-3 rounded-xl bg-white border border-stone-200 flex items-center justify-between text-xs cursor-pointer hover:border-amber-300 transition shadow-2xs">
+          <div class="min-w-0 pr-2 flex-1">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="font-bold text-stone-800">${escapeAbHtml(item.memo || item.title || '지출')}</span>
+              <span class="text-[9px] bg-amber-50 text-amber-800 px-1.5 py-0.2 rounded font-semibold border border-amber-200/50">${escapeAbHtml(displaySubCat)}</span>
+              ${displayPay ? `<span class="text-[9px] text-stone-400 border border-stone-200 px-1 rounded">${escapeAbHtml(displayPay)}</span>` : ''}
+            </div>
+            <div class="text-[10px] text-stone-400 mt-0.5 font-mono">${escapeAbHtml(item.time || '')}</div>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <span class="font-bold font-mono text-rose-700">-${parseFloat(item.amount || 0).toLocaleString()}원</span>
+            <button type="button" onclick="event.stopPropagation(); deleteAccountBookExpenseEntry('${escapeAbJs(itemDate)}', 0, '${itemIdJs}')" class="text-stone-300 hover:text-rose-500 text-sm px-1 font-bold">✕</button>
+          </div>
+        </div>
+      `;
+    });
+    html += `</div>`;
+  }
+  container.innerHTML = html;
+}
+
+// 🎯 예산 탭 & 목표 금액 설정
+function renderAccountBookBudget() {
+  const y = window.abCurrentYear || new Date().getFullYear();
+  const m = window.abCurrentMonth || (new Date().getMonth() + 1);
+  ensureAbMonthSubscribed(y, m);
+  const monthData = getMonthExpensesData(y, m);
+
+  const budgetTotal = parseInt(window.mingleAbMonthlyBudget, 10) || 1000000;
+  const totalAmtEl = document.getElementById('abTotalBudgetAmount');
+  const remainEl = document.getElementById('abRemainingBudgetLabel');
+  const barEl = document.getElementById('abBudgetProgressBar');
+
+  if (totalAmtEl) totalAmtEl.innerText = `${budgetTotal.toLocaleString()}원`;
+  const remain = budgetTotal - monthData.monthTotal;
+  if (remainEl) {
+    if (remain >= 0) {
+      remainEl.className = 'text-xs font-semibold text-emerald-700';
+      remainEl.innerText = `총 잔여: ${remain.toLocaleString()}원`;
+    } else {
+      remainEl.className = 'text-xs font-semibold text-rose-600';
+      remainEl.innerText = `총 초과: ${Math.abs(remain).toLocaleString()}원!`;
+    }
+  }
+  if (barEl) {
+    const pct = budgetTotal > 0 ? Math.min(100, Math.round((monthData.monthTotal / budgetTotal) * 100)) : 0;
+    barEl.style.width = `${pct}%`;
+    barEl.className = pct > 90 ? 'bg-rose-500 h-2 rounded-full transition-all duration-300' : 'bg-amber-500 h-2 rounded-full transition-all duration-300';
+  }
+
+  const budgetBox = document.querySelector('#abViewBudget > div:first-child');
+  if (budgetBox) {
+    budgetBox.classList.add('cursor-pointer', 'hover:bg-stone-100', 'transition');
+    budgetBox.onclick = function(e) {
+      if (e.target.tagName.toLowerCase() === 'button') return;
+      openBudgetStatsModal();
+    };
+    if (!document.getElementById('statsClickHint')) {
+      const hint = document.createElement('div');
+      hint.id = 'statsClickHint';
+      hint.className = 'text-[9px] text-stone-400 text-center mt-2 pt-1 border-t border-dashed border-stone-200';
+      hint.innerText = '👆 이 박스를 누르면 카드 실적/통계를 볼 수 있어요!';
+      budgetBox.appendChild(hint);
+    }
+  }
+
+  const catListEl = document.getElementById('abCategoryBudgetList');
+  if (!catListEl) return;
+
+  const groups = getBudgetGroups();
+  let html = `<div class="flex justify-between items-end mb-2 mt-4"><span class="text-xs font-bold text-stone-600">세부 예산 그룹</span> <button type="button" onclick="openBudgetGroupManageModal()" class="text-[10px] text-stone-500 border border-stone-200 bg-white shadow-2xs px-2 py-1 rounded-lg hover:bg-stone-50 font-bold transition">⚙️ 그룹 관리</button></div>`;
+  if (groups.length === 0) {
+    html += `<div class="p-4 text-center bg-stone-50 border border-stone-200 border-dashed rounded-xl text-xs text-stone-400">우측 상단 <b>그룹 관리</b>를 눌러<br>생활비, 반려케어 등 세부 예산을 설정해보세요!</div>`;
+  } else {
+    groups.forEach(g => {
+      let spent = 0;
+      (g.mainCats || []).forEach(cat => { spent += (monthData.catTotals[cat] || 0); });
+      const pct = g.amount > 0 ? Math.round((spent / g.amount) * 100) : 0;
+      const isOver = spent > g.amount;
+      const barColor = isOver ? 'bg-rose-500' : (pct > 80 ? 'bg-orange-400' : 'bg-emerald-400');
+      html += `
+        <div class="bg-stone-50 border border-stone-200/60 p-2.5 rounded-xl space-y-1.5 mb-2 shadow-2xs">
+          <div class="flex justify-between items-center text-xs">
+            <span class="font-bold text-stone-700 flex items-center gap-1">🎯 ${escapeAbHtml(g.name)} <span class="text-[9px] font-normal text-stone-400">(${escapeAbHtml((g.mainCats || []).join(', '))})</span></span>
+          </div>
+          <div class="flex justify-between items-center text-[10px]">
+            <span class="text-stone-500">예산: ${Number(g.amount).toLocaleString()}원</span>
+            <span class="font-mono font-bold ${isOver ? 'text-rose-600' : 'text-stone-800'}">${spent.toLocaleString()}원 (${pct}%)</span>
+          </div>
+          <div class="w-full bg-stone-200 rounded-full h-1.5 overflow-hidden">
+            <div class="${barColor} h-1.5 rounded-full transition-all" style="width: ${Math.min(100, pct)}%"></div>
+          </div>
+        </div>
+      `;
+    });
+  }
+  catListEl.innerHTML = html;
+}
+
+function openSetTotalBudgetModal() {
+  const current = String(window.mingleAbMonthlyBudget !== undefined ? window.mingleAbMonthlyBudget : 1000000);
+  const val = prompt('이번 달 총 목표 예산 금액을 입력하세요 (숫자만):', current);
+  if (val === null) return;
+  const num = parseInt(val.replace(/[^0-9]/g, ''), 10);
+  if (!isNaN(num) && num >= 0) {
+    window.mingleAbMonthlyBudget = num;
+    renderAccountBookBudget();
+    if (typeof db !== 'undefined' && db) {
+      db.collection('account_book_settings').doc('master').set({ monthlyBudgetTarget: num }, { merge: true }).catch(console.error);
+    }
+  }
+}
+
+// ➕✏️ 가계부 서랍 지출 추가·수정·삭제 (Firebase 직결)
+function openAddAccountBookExpenseModal(defaultDate) {
+  subscribeAccountBookSettings();
+  const cats = getStoredCategories();
+  const mainCats = Object.keys(cats);
+  const defaultMain = mainCats[0] || '식비';
+  const defaultSubs = cats[defaultMain] || ['기타'];
+  const payMethods = getAbPayMethodNames();
+
+  const now = new Date();
+  const curTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+
+  let modalEl = document.getElementById('modalAbExpenseAdd');
+  if (!modalEl) {
+    modalEl = document.createElement('div');
+    modalEl.id = 'modalAbExpenseAdd';
+    document.body.appendChild(modalEl);
+  }
+
+  modalEl.className = 'fixed inset-0 z-[70] bg-black/40 backdrop-blur-xs flex items-center justify-center p-4';
+  modalEl.innerHTML = `
+    <div class="bg-white rounded-2xl p-5 max-w-xs w-full space-y-3.5 shadow-xl border border-stone-200">
+      <div class="flex items-center justify-between border-b border-stone-100 pb-2">
+        <h3 class="text-xs font-bold text-stone-800 flex items-center gap-1.5"><span>➕</span> 가계부 지출 추가</h3>
+        <button type="button" onclick="document.getElementById('modalAbExpenseAdd').classList.add('hidden')" class="text-stone-400 hover:text-stone-600 font-bold text-base">&times;</button>
+      </div>
+      <div class="space-y-2.5 text-xs">
+        <div class="grid grid-cols-2 gap-2">
+          <div><label class="text-[10px] text-stone-500 font-medium block mb-1">날짜</label><input type="date" id="addAbExpDate" value="${escapeAbHtml(defaultDate)}" class="w-full border border-stone-200 rounded-lg px-2 py-1 text-stone-800 text-xs"></div>
+          <div><label class="text-[10px] text-stone-500 font-medium block mb-1">시간</label><input type="text" id="addAbExpTime" value="${curTime}" onkeyup="if(typeof formatSmartTimeInput==='function') formatSmartTimeInput(this)" maxlength="5" class="w-full border border-stone-200 rounded-lg px-2 py-1 text-stone-800 font-mono text-xs"></div>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div><label class="text-[10px] text-stone-500 font-medium block mb-1">대분류</label><select id="addAbExpMainCat" onchange="onAbAddMainCatChange()" class="w-full border border-stone-200 rounded-lg px-2 py-1 text-stone-800 bg-white text-xs font-medium">${mainCats.map(m => `<option value="${escapeAbHtml(m)}">${escapeAbHtml(m)}</option>`).join('')}</select></div>
+          <div><label class="text-[10px] text-stone-500 font-medium block mb-1">소분류</label><select id="addAbExpSubCat" class="w-full border border-stone-200 rounded-lg px-2 py-1 text-stone-800 bg-white text-xs font-medium">${defaultSubs.map(s => `<option value="${escapeAbHtml(s)}">${escapeAbHtml(s)}</option>`).join('')}</select></div>
+        </div>
+        <div><label class="text-[10px] text-stone-500 font-medium block mb-1">지출 내용</label><input type="text" id="addAbExpTitle" placeholder="예: 맛있는 점심" class="w-full border border-stone-200 rounded-lg px-2 py-1 text-stone-800 text-xs"></div>
+        <div class="grid grid-cols-2 gap-2">
+          <div><label class="text-[10px] text-stone-500 font-medium block mb-1">결제수단</label><select id="addAbExpPay" class="w-full border border-stone-200 rounded-lg px-2 py-1 text-stone-800 bg-white text-xs">${payMethods.map(m => `<option value="${escapeAbHtml(m)}">${escapeAbHtml(m)}</option>`).join('')}</select></div>
+          <div><label class="text-[10px] text-stone-500 font-medium block mb-1">금액 (원)</label><input type="number" id="addAbExpAmt" placeholder="0" class="w-full border border-stone-200 rounded-lg px-2 py-1 text-stone-800 font-mono font-bold text-xs"></div>
+        </div>
+      </div>
+      <div class="flex gap-2 pt-1.5">
+        <button type="button" onclick="document.getElementById('modalAbExpenseAdd').classList.add('hidden')" class="flex-1 py-1.5 bg-stone-100 text-stone-600 rounded-xl hover:bg-stone-200 font-medium text-xs">취소</button>
+        <button type="button" onclick="saveNewAccountBookExpense()" class="flex-1 py-1.5 bg-stone-800 text-white rounded-xl hover:bg-stone-900 font-bold text-xs shadow-sm">추가하기</button>
+      </div>
+    </div>
+  `;
+  modalEl.classList.remove('hidden');
+  const timeInp = document.getElementById('addAbExpTime');
+  if (timeInp) timeInp.onfocus = function() { this.value = ''; };
+}
+
+async function saveNewAccountBookExpense() {
+  const dateVal = document.getElementById('addAbExpDate').value;
+  const timeVal = document.getElementById('addAbExpTime').value.trim() || '12:00';
+  const mainCat = document.getElementById('addAbExpMainCat').value;
+  const subCat = document.getElementById('addAbExpSubCat').value;
+  const titleVal = document.getElementById('addAbExpTitle').value.trim();
+  const payVal = document.getElementById('addAbExpPay').value;
+  const amtVal = parseFloat(document.getElementById('addAbExpAmt').value) || 0;
+
+  if (!dateVal) return alert('날짜를 입력해주세요.');
+  if (amtVal <= 0) return alert('금액을 입력해주세요.');
+
+  let expenses = [];
+  if (typeof db !== 'undefined' && db) {
+    try {
+      const snap = await db.collection('diary_days').doc(dateVal).get();
+      if (snap.exists && Array.isArray(snap.data()?.expenses)) {
+        expenses = [...snap.data().expenses];
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  }
+
+  expenses.push({
+    id: 'exp_' + Date.now(),
+    date: dateVal,
+    time: timeVal,
+    mainCat,
+    subCat,
+    category: `${mainCat}/${subCat}`,
+    subCategory: subCat,
+    title: titleVal || subCat,
+    memo: titleVal || subCat,
+    payMethod: payVal,
+    payment: payVal,
+    amount: amtVal
+  });
+  expenses.sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
+
+  syncAbExpenseToCaches(dateVal, expenses);
+  window.abSelectedDate = dateVal;
+  const parts = dateVal.split('-');
+  if (parts.length === 3) ensureAbMonthSubscribed(parseInt(parts[0], 10), parseInt(parts[1], 10));
+
+  if (typeof db !== 'undefined' && db) {
+    await db.collection('diary_days').doc(dateVal).set({ expenses }, { merge: true }).catch(console.error);
+  }
+
+  document.getElementById('modalAbExpenseAdd')?.classList.add('hidden');
+  renderAccountBookCalendar();
+  renderBudgetDashboard();
+  renderAccountBookBudget();
+  if (typeof renderExpenseWidget === 'function') renderExpenseWidget();
+}
+
+function openEditAccountBookExpenseModal(dateStr, idx, expId = null) {
+  const dayData = window.mingleAbDaysCache[dateStr]
+    || ((window.currentDayData && window.currentDayData.date === dateStr) ? window.currentDayData : {});
+  const rawList = Array.isArray(dayData.expenses) ? dayData.expenses : [];
+  if (rawList.length === 0) return;
+
+  let item = null;
+  if (expId) item = rawList.find(e => String(e.id) === String(expId));
+  if (!item) {
+    const sorted = sortAbExpensesByTime(rawList);
+    item = sorted[idx] || rawList[idx];
+  }
+  if (!item) return;
+
+  const cats = getStoredCategories();
+  const mainCats = Object.keys(cats);
+  const payMethods = getAbPayMethodNames();
+
+  const rawCat = item.category || item.subCategory || '';
+  let curMain = item.mainCat || '';
+  let curSub = item.subCat || '';
+  if (rawCat.includes('/')) {
+    const parts = rawCat.split('/');
+    if (!curMain) curMain = parts[0].trim();
+    if (!curSub) curSub = parts[1].trim();
+  } else if (!curSub) {
+    curSub = rawCat;
+  }
+  if (!curMain) {
+    curMain = mainCats.find(k => (cats[k] || []).includes(curSub)) || mainCats[0] || '식비';
+  }
+  const subOptions = cats[curMain] || [curSub || '기타'];
+  const curPayRaw = item.payMethod || item.payment || '';
+  const curPay = typeof curPayRaw === 'object' ? (curPayRaw.name || '') : curPayRaw;
+
+  let modalEl = document.getElementById('modalAbExpenseEdit');
+  if (!modalEl) {
+    modalEl = document.createElement('div');
+    modalEl.id = 'modalAbExpenseEdit';
+    document.body.appendChild(modalEl);
+  }
+
+  modalEl.className = 'fixed inset-0 z-[70] bg-black/40 backdrop-blur-xs flex items-center justify-center p-4';
+  modalEl.innerHTML = `
+    <div class="bg-white rounded-2xl p-5 max-w-xs w-full space-y-3.5 shadow-xl border border-stone-200">
+      <div class="flex items-center justify-between border-b border-stone-100 pb-2">
+        <h3 class="text-xs font-bold text-stone-800 flex items-center gap-1.5"><span>✏️</span> 지출 내역 수정</h3>
+        <button type="button" onclick="document.getElementById('modalAbExpenseEdit').classList.add('hidden')" class="text-stone-400 hover:text-stone-600 font-bold text-base">&times;</button>
+      </div>
+      <div class="space-y-2.5 text-xs">
+        <input type="hidden" id="editAbExpId" value="${escapeAbHtml(item.id)}">
+        <input type="hidden" id="editAbExpOldDate" value="${escapeAbHtml(dateStr)}">
+        <div class="grid grid-cols-2 gap-2">
+          <div><label class="text-[10px] text-stone-500 font-medium block mb-1">날짜</label><input type="date" id="editAbExpDate" value="${escapeAbHtml(item.date || dateStr)}" class="w-full border border-stone-200 rounded-lg px-2 py-1 text-stone-800 text-xs"></div>
+          <div><label class="text-[10px] text-stone-500 font-medium block mb-1">시간</label><input type="text" id="editAbExpTime" value="${escapeAbHtml(item.time || '')}" onkeyup="if(typeof formatSmartTimeInput==='function') formatSmartTimeInput(this)" maxlength="5" class="w-full border border-stone-200 rounded-lg px-2 py-1 text-stone-800 font-mono text-xs"></div>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div><label class="text-[10px] text-stone-500 font-medium block mb-1">대분류</label><select id="editAbExpMainCat" onchange="onAbEditMainCatChange()" class="w-full border border-stone-200 rounded-lg px-2 py-1 text-stone-800 bg-white text-xs font-medium">${mainCats.map(m => `<option value="${escapeAbHtml(m)}" ${m === curMain ? 'selected' : ''}>${escapeAbHtml(m)}</option>`).join('')}</select></div>
+          <div><label class="text-[10px] text-stone-500 font-medium block mb-1">소분류</label><select id="editAbExpSubCat" class="w-full border border-stone-200 rounded-lg px-2 py-1 text-stone-800 bg-white text-xs font-medium">${subOptions.map(s => `<option value="${escapeAbHtml(s)}" ${s === curSub ? 'selected' : ''}>${escapeAbHtml(s)}</option>`).join('')}</select></div>
+        </div>
+        <div><label class="text-[10px] text-stone-500 font-medium block mb-1">지출 내용</label><input type="text" id="editAbExpTitle" value="${escapeAbHtml(item.title || item.memo || '')}" class="w-full border border-stone-200 rounded-lg px-2 py-1 text-stone-800 text-xs"></div>
+        <div class="grid grid-cols-2 gap-2">
+          <div><label class="text-[10px] text-stone-500 font-medium block mb-1">결제수단</label><select id="editAbExpPay" class="w-full border border-stone-200 rounded-lg px-2 py-1 text-stone-800 bg-white text-xs">${payMethods.map(m => `<option value="${escapeAbHtml(m)}" ${m === curPay ? 'selected' : ''}>${escapeAbHtml(m)}</option>`).join('')}</select></div>
+          <div><label class="text-[10px] text-stone-500 font-medium block mb-1">금액 (원)</label><input type="number" id="editAbExpAmt" value="${escapeAbHtml(item.amount || 0)}" class="w-full border border-stone-200 rounded-lg px-2 py-1 text-stone-800 font-mono font-bold text-xs"></div>
+        </div>
+      </div>
+      <div class="flex gap-2 pt-1.5">
+        <button type="button" onclick="document.getElementById('modalAbExpenseEdit').classList.add('hidden')" class="flex-1 py-1.5 bg-stone-100 text-stone-600 rounded-xl hover:bg-stone-200 font-medium text-xs">취소</button>
+        <button type="button" onclick="saveEditedAccountBookExpenseSafe()" class="flex-1 py-1.5 bg-stone-800 text-white rounded-xl hover:bg-stone-900 font-bold text-xs shadow-sm">수정 완료</button>
+      </div>
+    </div>
+  `;
+  modalEl.classList.remove('hidden');
+}
+
+async function saveEditedAccountBookExpenseSafe() {
+  const targetId = document.getElementById('editAbExpId').value;
+  const oldDate = document.getElementById('editAbExpOldDate').value;
+  const newDate = document.getElementById('editAbExpDate').value || oldDate;
+  const newTime = document.getElementById('editAbExpTime').value.trim();
+  const mainCat = document.getElementById('editAbExpMainCat').value;
+  const subCat = document.getElementById('editAbExpSubCat').value;
+  const newTitle = document.getElementById('editAbExpTitle').value.trim();
+  const newPay = document.getElementById('editAbExpPay').value;
+  const newAmt = parseFloat(document.getElementById('editAbExpAmt').value) || 0;
+
+  let oldExpenses = [];
+  if (typeof db !== 'undefined' && db) {
+    try {
+      const snap = await db.collection('diary_days').doc(oldDate).get();
+      if (snap.exists && Array.isArray(snap.data()?.expenses)) oldExpenses = [...snap.data().expenses];
+    } catch (e) { console.error(e); }
+  }
+  const realIdx = oldExpenses.findIndex(e => String(e.id) === String(targetId));
+  if (realIdx === -1) return;
+
+  const updatedFields = {
+    date: newDate,
+    time: newTime,
+    mainCat,
+    subCat,
+    category: `${mainCat}/${subCat}`,
+    subCategory: subCat,
+    title: newTitle || subCat,
+    memo: newTitle || subCat,
+    payMethod: newPay,
+    payment: newPay,
+    amount: newAmt
+  };
+
+  if (newDate === oldDate) {
+    oldExpenses[realIdx] = { ...oldExpenses[realIdx], ...updatedFields };
+    oldExpenses.sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
+    syncAbExpenseToCaches(oldDate, oldExpenses);
+    if (typeof db !== 'undefined' && db) {
+      await db.collection('diary_days').doc(oldDate).set({ expenses: oldExpenses }, { merge: true }).catch(console.error);
+    }
+  } else {
+    const movedItem = { ...oldExpenses.splice(realIdx, 1)[0], ...updatedFields };
+    syncAbExpenseToCaches(oldDate, oldExpenses);
+    if (typeof db !== 'undefined' && db) {
+      await db.collection('diary_days').doc(oldDate).set({ expenses: oldExpenses }, { merge: true }).catch(console.error);
+    }
+
+    let newExpenses = [];
+    if (typeof db !== 'undefined' && db) {
+      try {
+        const snap2 = await db.collection('diary_days').doc(newDate).get();
+        if (snap2.exists && Array.isArray(snap2.data()?.expenses)) newExpenses = [...snap2.data().expenses];
+      } catch (e) { console.error(e); }
+    }
+    newExpenses.push(movedItem);
+    newExpenses.sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
+    syncAbExpenseToCaches(newDate, newExpenses);
+    if (typeof db !== 'undefined' && db) {
+      await db.collection('diary_days').doc(newDate).set({ expenses: newExpenses }, { merge: true }).catch(console.error);
+    }
+    window.abSelectedDate = newDate;
+    const parts = newDate.split('-');
+    if (parts.length === 3) ensureAbMonthSubscribed(parseInt(parts[0], 10), parseInt(parts[1], 10));
+  }
+
+  document.getElementById('modalAbExpenseEdit')?.classList.add('hidden');
+  renderAccountBookCalendar();
+  renderBudgetDashboard();
+  renderAccountBookBudget();
+  if (typeof renderExpenseWidget === 'function') renderExpenseWidget();
+}
+
+async function deleteAccountBookExpenseEntry(dateStr, idx, expId = null) {
+  if (!confirm('이 지출 내역을 삭제할까요?')) return;
+
+  let expenses = [];
+  if (typeof db !== 'undefined' && db) {
+    try {
+      const snap = await db.collection('diary_days').doc(dateStr).get();
+      if (snap.exists && Array.isArray(snap.data()?.expenses)) expenses = [...snap.data().expenses];
+    } catch (e) { console.error(e); }
+  }
+  if (expenses.length === 0) return;
+
+  let realIdx = expId ? expenses.findIndex(e => String(e.id) === String(expId)) : -1;
+  if (realIdx === -1) {
+    const sorted = sortAbExpensesByTime(expenses);
+    const targetItem = sorted[idx] || expenses[idx];
+    realIdx = targetItem ? expenses.findIndex(e => String(e.id) === String(targetItem.id)) : idx;
+  }
+  if (realIdx < 0 || realIdx >= expenses.length) return;
+
+  expenses.splice(realIdx, 1);
+  syncAbExpenseToCaches(dateStr, expenses);
+  if (typeof db !== 'undefined' && db) {
+    await db.collection('diary_days').doc(dateStr).set({ expenses }, { merge: true }).catch(console.error);
+  }
+
+  renderAccountBookCalendar();
+  renderBudgetDashboard();
+  renderAccountBookBudget();
+  if (typeof renderExpenseWidget === 'function') renderExpenseWidget();
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  setTimeout(() => {
+    subscribeAccountBookSettings();
+    refreshExpenseWidgetDropdowns();
+  }, 500);
+}); 
 
 // ==========================================
 // ☁️ 2. 책장 파이어베이스 연동(동기화) 누락 완벽 픽스
