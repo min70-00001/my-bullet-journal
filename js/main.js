@@ -5030,7 +5030,7 @@ function getAbDiscountBadgeHtml(item) {
   const saved = Number(item.discountAmount) || 0;
   const label = saved > 0 ? `${type} -${saved.toLocaleString()}` : type;
   const esc = typeof escapeAbHtml === 'function' ? escapeAbHtml : (s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'));
-  return `<span class="px-1.5 py-0.2 rounded text-[9px] font-bold border shrink-0 ${meta.cls}">${meta.icon}${esc(label)}</span>`;
+  return `<span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold border shrink-0 whitespace-nowrap leading-none ${meta.cls}"><span>${meta.icon}</span><span>${esc(label)}</span></span>`;
 }
 
 function renderAbDiscountFieldsHtml(prefix, isDiscounted = false, discountType = '쿠폰', discountAmount = '') {
@@ -5163,7 +5163,7 @@ function renderExpenseWidget() {
         }
 
         const row = document.createElement('div');
-        row.className = 'flex items-center justify-between bg-white border border-stone-150 rounded-xl px-2.5 py-1.5 shadow-2xs hover:bg-stone-50 cursor-pointer transition';
+        row.className = 'p-2.5 rounded-xl bg-white border border-stone-150 flex items-center justify-between text-xs shadow-2xs hover:bg-stone-50 cursor-pointer transition';
         row.onclick = () => openEditTodayExpenseModal(idx);
 
         const rawCat = item.category || item.subCategory || '';
@@ -5173,17 +5173,17 @@ function renderExpenseWidget() {
         const discBadge = getAbDiscountBadgeHtml(item);
 
         row.innerHTML = `
-          <div class="min-w-0 flex-1 space-y-0.5">
-            <div class="flex items-center gap-1.5 min-w-0">
-              <span class="font-mono text-[10px] text-stone-400 shrink-0">${esc(item.time || '--:--')}</span>
-              <span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 text-[10px] font-medium border border-amber-200/50 shrink-0">${esc(displaySubCat)}</span>
-              <span class="truncate font-medium text-stone-800 text-xs">${esc(item.title || item.memo || '지출')}</span>
-              <span class="text-[10px] text-stone-400 shrink-0">(${esc(displayPay)})</span>
+          <div class="min-w-0 pr-2 flex-1">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="font-bold text-stone-800">${esc(item.title || item.memo || '지출')}</span>
+              <span class="text-[9px] bg-amber-50 text-amber-800 px-1.5 py-0.5 rounded font-semibold border border-amber-200/50 leading-none shrink-0">${esc(displaySubCat)}</span>
+              <span class="text-[9px] text-stone-500 border border-stone-200 bg-stone-50 px-1.5 py-0.5 rounded leading-none shrink-0">${esc(displayPay)}</span>
+              ${discBadge}
             </div>
-            ${discBadge ? `<div class="flex items-center gap-1 pl-0.5">${discBadge}</div>` : ''}
+            <div class="text-[10px] text-stone-400 mt-0.5 font-mono">${esc(item.time || '--:--')}</div>
           </div>
-          <div class="flex items-center gap-1.5 shrink-0 ml-2">
-            <span class="font-mono font-semibold text-stone-900 text-xs">${amt.toLocaleString()}원</span>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <span class="font-mono font-bold ${amt > 0 ? 'text-stone-900' : 'text-teal-700'} text-xs">${amt.toLocaleString()}원</span>
             <button type="button" onclick="event.stopPropagation(); deleteExpenseEntry(${idx})" class="text-stone-300 hover:text-rose-500 font-bold px-1 text-sm leading-none" title="삭제">&times;</button>
           </div>
         `;
@@ -5693,64 +5693,84 @@ function renderSelectedDayExpenses() {
   const labelEl = document.getElementById('abSelectedDateLabel');
   const totalEl = document.getElementById('abSelectedDateTotal');
   const listEl = document.getElementById('abDayExpenseList');
-  if (!listEl) return;
+  if (!listEl || !targetDate) return;
 
   if (labelEl) {
     const parts = targetDate.split('-');
-    labelEl.innerText = parseInt(parts[1], 10) + '월 ' + parseInt(parts[2], 10) + '일';
+    labelEl.innerText = `${parseInt(parts[1], 10)}월 ${parseInt(parts[2], 10)}일`;
   }
-
-  // 💡 심플한 '+ 지출 추가' 텍스트 버튼 배치
   if (totalEl) {
-    totalEl.innerHTML = '<button type="button" onclick="openAddAccountBookExpenseModal(\'' + targetDate + '\')" class="text-xs font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200/80 px-2.5 py-1 rounded-xl transition shadow-2xs">+ 지출 추가</button>';
+    totalEl.innerHTML = `<button type="button" onclick="openAddAccountBookExpenseModal('${escapeAbJs(targetDate)}')" class="text-xs font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200/80 px-2.5 py-1 rounded-xl transition shadow-2xs">+ 지출 추가</button>`;
   }
 
-  let dayData = {};
-  try {
-    dayData = JSON.parse(localStorage.getItem('mingle_day_' + targetDate) || '{}');
-  } catch(e) {}
+  const parts = targetDate.split('-');
+  if (parts.length === 3) ensureAbMonthSubscribed(parseInt(parts[0], 10), parseInt(parts[1], 10));
 
-  const expenses = Array.isArray(dayData.expenses) ? dayData.expenses : [];
+  const dayData = window.mingleAbDaysCache[targetDate]
+    || ((window.currentDayData && window.currentDayData.date === targetDate) ? window.currentDayData : {});
+  const expenses = sortAbExpensesByTime(dayData.expenses);
   listEl.innerHTML = '';
   let sum = 0;
+  let savedSum = 0;
+  let savedCount = 0;
 
   if (expenses.length === 0) {
     listEl.innerHTML = '<p class="text-[11px] text-stone-300 italic text-center py-3">지출 내역이 없습니다 ✨</p>';
-  } else {
-    expenses.forEach((item, idx) => {
-      const amt = Number(item.amount) || 0;
-      sum += amt;
+    return;
+  }
 
-      const row = document.createElement('div');
-      row.className = 'flex items-center justify-between bg-stone-50 border border-stone-150 rounded-xl px-2.5 py-1.5 hover:bg-stone-100/70 cursor-pointer transition text-xs';
-      row.onclick = () => openEditAccountBookExpenseModal(targetDate, idx);
+  expenses.forEach((item, idx) => {
+    const amt = Number(item.amount) || 0;
+    sum += amt;
+    if (item.isDiscounted) {
+      savedCount += 1;
+      savedSum += Number(item.discountAmount) || 0;
+    }
 
-      const rawCat = item.category || item.subCategory || '';
-      const displaySubCat = rawCat.includes('/') ? rawCat.split('/').pop().trim() : (rawCat || '기타');
+    const rawCat = item.category || item.subCategory || '';
+    const displaySubCat = item.subCat || (rawCat.includes('/') ? rawCat.split('/').pop().trim() : (rawCat || '기타'));
+    const payRaw = item.payMethod || item.payment || '카드';
+    const displayPay = typeof payRaw === 'object' ? (payRaw.name || '카드') : payRaw;
+    const itemIdJs = escapeAbJs(item.id !== undefined ? String(item.id) : '');
+    const discBadge = getAbDiscountBadgeHtml(item);
 
-      row.innerHTML = `
-        <div class="flex items-center gap-1.5 min-w-0 flex-1">
-          <span class="font-mono text-[10px] text-stone-400 shrink-0">${item.time || '--:--'}</span>
-          <span class="px-1.5 py-0.5 rounded bg-amber-100/60 text-amber-800 text-[10px] font-medium border border-amber-200/50 shrink-0">${displaySubCat}</span>
-          <span class="truncate font-medium text-stone-800">${item.title || item.memo || '지출'}</span>
-          <span class="text-[10px] text-stone-400 shrink-0">(${item.payMethod || item.payment || '카드'})</span>
+    const row = document.createElement('div');
+    row.className = 'p-2.5 rounded-xl bg-stone-50 border border-stone-150 flex items-center justify-between text-xs hover:bg-stone-100/70 cursor-pointer transition';
+    row.onclick = () => openEditAccountBookExpenseModal(targetDate, idx, item.id !== undefined ? String(item.id) : null);
+    row.innerHTML = `
+      <div class="min-w-0 pr-2 flex-1">
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <span class="font-bold text-stone-800">${escapeAbHtml(item.title || item.memo || '지출')}</span>
+          <span class="text-[9px] bg-amber-100/60 text-amber-800 px-1.5 py-0.5 rounded font-semibold border border-amber-200/50 leading-none shrink-0">${escapeAbHtml(displaySubCat)}</span>
+          <span class="text-[9px] text-stone-500 border border-stone-200 bg-white/80 px-1.5 py-0.5 rounded leading-none shrink-0">${escapeAbHtml(displayPay)}</span>
+          ${discBadge}
         </div>
-        <div class="flex items-center gap-1.5 shrink-0 ml-2">
-          <span class="font-mono font-bold text-stone-900">${amt.toLocaleString()}원</span>
-          <button type="button" onclick="event.stopPropagation(); deleteAccountBookExpenseEntry('${targetDate}', ${idx})" class="text-stone-300 hover:text-rose-500 font-bold px-1 text-sm leading-none" title="삭제">&times;</button>
-        </div>
-      `;
-      listEl.appendChild(row);
-    });
-
-    // 💡 마이너스(-) 뺀 단정한 일별 합계 줄
-    const totalRow = document.createElement('div');
-    totalRow.className = 'flex items-center justify-between pt-2 border-t border-dashed border-stone-200 text-xs px-1 text-stone-500 font-medium';
-    totalRow.innerHTML = `
-      <span>일별 합계</span>
-      <span class="font-mono font-bold text-stone-900 text-sm">${sum.toLocaleString()}원</span>
+        <div class="text-[10px] text-stone-400 mt-0.5 font-mono">${escapeAbHtml(item.time || '--:--')}</div>
+      </div>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <span class="font-mono font-bold ${amt > 0 ? 'text-stone-900' : 'text-teal-700'} text-xs">${amt.toLocaleString()}원</span>
+        <button type="button" onclick="event.stopPropagation(); deleteAccountBookExpenseEntry('${escapeAbJs(targetDate)}', ${idx}, '${itemIdJs}')" class="text-stone-300 hover:text-rose-500 font-bold px-1 text-sm leading-none" title="삭제">&times;</button>
+      </div>
     `;
-    listEl.appendChild(totalRow);
+    listEl.appendChild(row);
+  });
+
+  const totalRow = document.createElement('div');
+  totalRow.className = 'flex items-center justify-between pt-2 border-t border-dashed border-stone-200 text-xs px-1 text-stone-500 font-medium';
+  totalRow.innerHTML = `
+    <span>일별 합계</span>
+    <span class="font-mono font-bold text-stone-900 text-sm">${sum.toLocaleString()}원</span>
+  `;
+  listEl.appendChild(totalRow);
+
+  if (savedCount > 0) {
+    const savedRow = document.createElement('div');
+    savedRow.className = 'flex items-center justify-between pt-1 text-[11px] px-1 text-teal-700 font-medium';
+    savedRow.innerHTML = `
+      <span>🏷️ 일별 할인·절약 (${savedCount}건)</span>
+      <span class="font-mono font-bold">${savedSum > 0 ? `${savedSum.toLocaleString()}원 절약` : '금액 미기재'}</span>
+    `;
+    listEl.appendChild(savedRow);
   }
 }
 
