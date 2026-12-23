@@ -12730,6 +12730,13 @@ function saveBookMaster() {
     return;
   }
 
+  const titleEl = document.getElementById('bookInputTitle');
+  const title = titleEl ? titleEl.value.trim() : '';
+  if (!title) {
+    alert('도서명을 입력해주세요!');
+    return;
+  }
+
   const formatVal = document.getElementById('bookInputFormat')?.value || '전자책';
 
   const history = [];
