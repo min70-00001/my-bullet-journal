@@ -8230,9 +8230,6 @@ setDrawerSubTab = function(type) {
   try { sessionStorage.setItem('mingle_drawer_subtab', type); } catch(e) {}
 };
 
-// 살짝 딜레이 줘서 안전하게 화면 덮어쓰기!
-});
-
 // ==========================================
 // 🗄️ 2. 서랍 탭 새로고침 시 튕기는 현상 (타이밍 개선 완벽 픽스)
 // ==========================================
