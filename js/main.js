@@ -5014,20 +5014,142 @@ function onExpenseMainCatChange() {
   });
 }
 
+// 🏷️ 할인·쿠폰·포인트·기프티콘 공용 헬퍼 (위젯 · 추가/수정 모달 공용)
+const AB_DISCOUNT_TYPES = ['쿠폰', '포인트', '기프티콘', '할인'];
+const AB_DISCOUNT_META = {
+  '쿠폰': { icon: '🎟️', cls: 'bg-sky-50 text-sky-800 border-sky-200/80' },
+  '포인트': { icon: '🪙', cls: 'bg-violet-50 text-violet-800 border-violet-200/80' },
+  '기프티콘': { icon: '🎁', cls: 'bg-pink-50 text-pink-800 border-pink-200/80' },
+  '할인': { icon: '🏷️', cls: 'bg-teal-50 text-teal-800 border-teal-200/80' }
+};
+
+function getAbDiscountBadgeHtml(item) {
+  if (!item || !item.isDiscounted) return '';
+  const type = AB_DISCOUNT_META[item.discountType] ? item.discountType : '할인';
+  const meta = AB_DISCOUNT_META[type];
+  const saved = Number(item.discountAmount) || 0;
+  const label = saved > 0 ? `${type} -${saved.toLocaleString()}` : type;
+  const esc = typeof escapeAbHtml === 'function' ? escapeAbHtml : (s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'));
+  return `<span class="px-1.5 py-0.2 rounded text-[9px] font-bold border shrink-0 ${meta.cls}">${meta.icon}${esc(label)}</span>`;
+}
+
+function renderAbDiscountFieldsHtml(prefix, isDiscounted = false, discountType = '쿠폰', discountAmount = '') {
+  const checked = !!isDiscounted;
+  const activeType = AB_DISCOUNT_META[discountType] ? discountType : '쿠폰';
+  const amtVal = (discountAmount !== undefined && discountAmount !== null && Number(discountAmount) > 0) ? String(discountAmount) : '';
+  const esc = typeof escapeAbHtml === 'function' ? escapeAbHtml : (s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'));
+  const typeBtns = AB_DISCOUNT_TYPES.map(t => {
+    const meta = AB_DISCOUNT_META[t];
+    const isActive = t === activeType;
+    return `<button type="button" data-ab-disc-btn="${prefix}" data-ab-disc-val="${t}" onclick="selectAbDiscountType('${prefix}', '${t}')" class="px-2 py-1 rounded-lg border text-[10px] font-bold transition ${isActive ? 'bg-stone-800 text-white border-stone-800 shadow-2xs' : 'bg-white text-stone-500 border-stone-200 hover:bg-stone-50'}">${meta.icon} ${t}</button>`;
+  }).join('');
+
+  return `
+    <div class="rounded-xl bg-stone-50 border border-stone-200/80 px-2.5 py-2 space-y-2">
+      <label class="flex items-center gap-1.5 cursor-pointer select-none">
+        <input type="checkbox" id="${prefix}DiscChk" ${checked ? 'checked' : ''} onchange="toggleAbDiscountFields('${prefix}', this.checked)" class="rounded accent-teal-600 w-3.5 h-3.5">
+        <span class="text-[11px] font-bold text-stone-700">🏷️ 할인·쿠폰·포인트·기프티콘</span>
+      </label>
+      <input type="hidden" id="${prefix}DiscType" value="${activeType}">
+      <div id="${prefix}DiscBody" class="${checked ? '' : 'hidden'} space-y-1.5">
+        <div class="flex flex-wrap gap-1">${typeBtns}</div>
+        <div class="flex items-center gap-1.5">
+          <span class="text-[10px] text-stone-500 shrink-0">절약 금액 (선택)</span>
+          <input type="number" id="${prefix}DiscAmt" value="${esc(amtVal)}" placeholder="예: 500" min="0" class="flex-1 min-w-0 bg-white border border-stone-200 rounded-lg px-2 py-1 text-[11px] font-mono text-stone-800 focus:outline-none focus:border-teal-400">
+          <span class="text-[10px] text-stone-400 shrink-0">원</span>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function toggleAbDiscountFields(prefix, checked) {
+  const body = document.getElementById(`${prefix}DiscBody`);
+  if (body) body.classList.toggle('hidden', !checked);
+}
+
+function selectAbDiscountType(prefix, type) {
+  const hidden = document.getElementById(`${prefix}DiscType`);
+  if (hidden) hidden.value = type;
+  document.querySelectorAll(`[data-ab-disc-btn="${prefix}"]`).forEach(btn => {
+    const isActive = btn.getAttribute('data-ab-disc-val') === type;
+    btn.className = `px-2 py-1 rounded-lg border text-[10px] font-bold transition ${isActive ? 'bg-stone-800 text-white border-stone-800 shadow-2xs' : 'bg-white text-stone-500 border-stone-200 hover:bg-stone-50'}`;
+  });
+}
+
+function readAbDiscountFields(prefix) {
+  const isDiscounted = !!document.getElementById(`${prefix}DiscChk`)?.checked;
+  if (!isDiscounted) {
+    return { isDiscounted: false, discountType: '', discountAmount: 0 };
+  }
+  const rawType = document.getElementById(`${prefix}DiscType`)?.value || '할인';
+  const discountType = AB_DISCOUNT_META[rawType] ? rawType : '할인';
+  const rawAmt = parseInt(document.getElementById(`${prefix}DiscAmt`)?.value, 10);
+  const discountAmount = (!isNaN(rawAmt) && rawAmt > 0) ? rawAmt : 0;
+  return { isDiscounted: true, discountType, discountAmount };
+}
+
+function resetAbWidgetDiscountFields() {
+  const chk = document.getElementById('widgetDiscChk');
+  if (chk) chk.checked = false;
+  toggleAbDiscountFields('widget', false);
+  selectAbDiscountType('widget', '쿠폰');
+  const amt = document.getElementById('widgetDiscAmt');
+  if (amt) amt.value = '';
+}
+
+function injectExpenseWidgetDiscountRow() {
+  if (document.getElementById('expenseWidgetDiscountRow')) return;
+  const itemInp = document.getElementById('expenseItemInput');
+  const amtInp = document.getElementById('expenseAmountInput');
+  if (!itemInp || !amtInp) return;
+
+  let row = amtInp.parentElement;
+  while (row && !row.contains(itemInp)) {
+    row = row.parentElement;
+  }
+  if (!row || !row.parentElement) return;
+
+  const timeInp = document.getElementById('expenseTimeInput');
+  const wrap = document.createElement('div');
+  wrap.id = 'expenseWidgetDiscountRow';
+  wrap.className = 'mt-2 pt-2 border-t border-stone-200/70';
+  wrap.innerHTML = renderAbDiscountFieldsHtml('widget', false, '쿠폰', '');
+  const innerCard = wrap.firstElementChild;
+  if (innerCard) innerCard.className = 'space-y-1.5';
+
+  if (timeInp && row.contains(timeInp)) {
+    row.appendChild(wrap);
+  } else if (row.nextSibling) {
+    row.parentElement.insertBefore(wrap, row.nextSibling);
+  } else {
+    row.parentElement.appendChild(wrap);
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  setTimeout(injectExpenseWidgetDiscountRow, 150);
+});
+
 // 오늘 지출 목록 화면 렌더링
 function renderExpenseWidget() {
   try {
+    injectExpenseWidgetDiscountRow();
     const container = document.getElementById('expenseListContainer');
     const totalChip = document.getElementById('expenseTodayTotalChip');
     if (!container) return;
 
-    // 오직 현재 날짜의 파이어베이스 데이터만 정직하게 조회!
     const curDate = (typeof currentDate !== 'undefined' && currentDate) ? currentDate : new Date().toISOString().split('T')[0];
-    let dayData = (window.currentDayData && window.currentDayData.date === curDate) ? window.currentDayData : {};
+    const dayData = (window.currentDayData && window.currentDayData.date === curDate)
+      ? window.currentDayData
+      : ((window.mingleAbDaysCache && window.mingleAbDaysCache[curDate]) || {});
     const expenses = Array.isArray(dayData.expenses) ? dayData.expenses : [];
+    const esc = typeof escapeAbHtml === 'function' ? escapeAbHtml : (s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'));
     container.innerHTML = '';
 
     let totalSum = 0;
+    let savedSum = 0;
+    let savedCount = 0;
 
     if (expenses.length === 0) {
       container.innerHTML = '<p class="text-[11px] text-stone-300 italic text-center py-2">오늘 지출 내역이 없습니다 ✨</p>';
@@ -5035,21 +5157,30 @@ function renderExpenseWidget() {
       expenses.forEach((item, idx) => {
         const amt = Number(item.amount) || 0;
         totalSum += amt;
+        if (item.isDiscounted) {
+          savedCount += 1;
+          savedSum += Number(item.discountAmount) || 0;
+        }
 
         const row = document.createElement('div');
         row.className = 'flex items-center justify-between bg-white border border-stone-150 rounded-xl px-2.5 py-1.5 shadow-2xs hover:bg-stone-50 cursor-pointer transition';
         row.onclick = () => openEditTodayExpenseModal(idx);
 
-        // 카테고리에서 슬래시(/) 앞의 대분류 제거하고 소분류만 깔끔하게 추출
         const rawCat = item.category || item.subCategory || '';
-        const displaySubCat = rawCat.includes('/') ? rawCat.split('/').pop().trim() : (rawCat || '기타');
+        const displaySubCat = item.subCat || (rawCat.includes('/') ? rawCat.split('/').pop().trim() : (rawCat || '기타'));
+        const payRaw = item.payMethod || item.payment || '카드';
+        const displayPay = typeof payRaw === 'object' ? (payRaw.name || '카드') : payRaw;
+        const discBadge = getAbDiscountBadgeHtml(item);
 
         row.innerHTML = `
-          <div class="flex items-center gap-1.5 min-w-0 flex-1">
-            <span class="font-mono text-[10px] text-stone-400 shrink-0">${item.time || '--:--'}</span>
-            <span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 text-[10px] font-medium border border-amber-200/50 shrink-0">${displaySubCat}</span>
-            <span class="truncate font-medium text-stone-800 text-xs">${item.title || item.memo || '지출'}</span>
-            <span class="text-[10px] text-stone-400 shrink-0">(${item.payMethod || item.payment || '카드'})</span>
+          <div class="min-w-0 flex-1 space-y-0.5">
+            <div class="flex items-center gap-1.5 min-w-0">
+              <span class="font-mono text-[10px] text-stone-400 shrink-0">${esc(item.time || '--:--')}</span>
+              <span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 text-[10px] font-medium border border-amber-200/50 shrink-0">${esc(displaySubCat)}</span>
+              <span class="truncate font-medium text-stone-800 text-xs">${esc(item.title || item.memo || '지출')}</span>
+              <span class="text-[10px] text-stone-400 shrink-0">(${esc(displayPay)})</span>
+            </div>
+            ${discBadge ? `<div class="flex items-center gap-1 pl-0.5">${discBadge}</div>` : ''}
           </div>
           <div class="flex items-center gap-1.5 shrink-0 ml-2">
             <span class="font-mono font-semibold text-stone-900 text-xs">${amt.toLocaleString()}원</span>
@@ -5062,9 +5193,21 @@ function renderExpenseWidget() {
 
     if (totalChip) {
       totalChip.innerText = `총 ${totalSum.toLocaleString()}원`;
+      let savedChip = document.getElementById('expenseTodaySavedChip');
+      if (!savedChip) {
+        savedChip = document.createElement('span');
+        savedChip.id = 'expenseTodaySavedChip';
+        totalChip.insertAdjacentElement('afterend', savedChip);
+      }
+      if (savedCount > 0) {
+        savedChip.className = 'ml-1 px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 border border-teal-200/80 text-[10px] font-bold font-mono';
+        savedChip.innerText = savedSum > 0 ? `절약 ${savedSum.toLocaleString()}원` : `할인 ${savedCount}건`;
+      } else {
+        savedChip.className = 'hidden';
+        savedChip.innerText = '';
+      }
     }
 
-    // 소분류 초기화 확인 & 시간 세팅
     if (document.getElementById('expenseSubCatSelect')?.options?.length === 0) {
       onExpenseMainCatChange();
     }
@@ -5072,12 +5215,12 @@ function renderExpenseWidget() {
     if (timeInput && !timeInput.value) {
       setExpenseNowTime();
     }
-  } catch(err) {
+  } catch (err) {
     console.warn('renderExpenseWidget 에러 패스:', err);
   }
 }
 
-// ✏️ [오늘의 지출] 상세 수정 모달 (소분류 단독 표시 · Firebase 직결)
+// ✏️ [오늘의 지출] 상세 수정 모달 (소분류 단독 표시 · 할인 · Firebase 직결)
 function openEditTodayExpenseModal(idx) {
   const curDate = (typeof currentDate !== 'undefined' && currentDate) ? currentDate : new Date().toISOString().split('T')[0];
   const dayData = (window.currentDayData && window.currentDayData.date === curDate) ? window.currentDayData : {};
@@ -5151,9 +5294,11 @@ function openEditTodayExpenseModal(idx) {
           </div>
           <div>
             <label class="text-[10px] text-stone-500 font-medium block mb-1">금액 (원)</label>
-            <input type="number" id="editTodayExpAmt" value="${esc(item.amount || 0)}" class="w-full border border-stone-200 rounded-lg px-2 py-1 text-stone-800 font-mono font-bold text-xs">
+            <input type="number" id="editTodayExpAmt" value="${esc(item.amount !== undefined && item.amount !== null ? item.amount : 0)}" min="0" class="w-full border border-stone-200 rounded-lg px-2 py-1 text-stone-800 font-mono font-bold text-xs">
           </div>
         </div>
+
+        ${renderAbDiscountFieldsHtml('todayEdit', item.isDiscounted, item.discountType || '쿠폰', item.discountAmount)}
       </div>
 
       <div class="flex gap-2 pt-1.5">
@@ -5172,7 +5317,14 @@ async function saveEditedTodayExpense(idx) {
   const newCat = document.getElementById('editTodayExpCat')?.value || '기타';
   const newTitle = document.getElementById('editTodayExpTitle')?.value.trim() || '';
   const newPay = document.getElementById('editTodayExpPay')?.value || '카드';
-  const newAmt = parseFloat(document.getElementById('editTodayExpAmt')?.value) || 0;
+  const rawAmt = parseFloat(document.getElementById('editTodayExpAmt')?.value);
+  const disc = readAbDiscountFields('todayEdit');
+
+  if (isNaN(rawAmt) || (disc.isDiscounted ? rawAmt < 0 : rawAmt <= 0)) {
+    alert(disc.isDiscounted ? '금액을 0원 이상으로 올바르게 입력해 주세요!' : '금액을 올바르게 입력해 주세요!');
+    document.getElementById('editTodayExpAmt')?.focus();
+    return;
+  }
 
   let expenses = [];
   if (typeof db !== 'undefined' && db) {
@@ -5208,7 +5360,8 @@ async function saveEditedTodayExpense(idx) {
     memo: newTitle || newCat,
     payMethod: newPay,
     payment: newPay,
-    amount: newAmt
+    amount: rawAmt,
+    ...disc
   };
   expenses.sort((a, b) => (a.time || '').localeCompare(b.time || ''));
 
@@ -5224,7 +5377,7 @@ async function saveEditedTodayExpense(idx) {
   if (typeof renderAccountBookBudget === 'function') renderAccountBookBudget();
 }
 
-// 💸 오늘 페이지 지출 새 항목 추가 (Firebase 직결 · 기존 내역 보존)
+// 💸 오늘 페이지 지출 새 항목 추가 (할인 · Firebase 직결 · 기존 내역 보존)
 async function addExpenseEntry() {
   const timeInput = document.getElementById('expenseTimeInput');
   const mainSelect = document.getElementById('expenseMainCatSelect');
@@ -5233,9 +5386,10 @@ async function addExpenseEntry() {
   const itemInput = document.getElementById('expenseItemInput');
   const amountInput = document.getElementById('expenseAmountInput');
 
+  const disc = readAbDiscountFields('widget');
   const amount = parseInt(amountInput?.value, 10);
-  if (isNaN(amount) || amount <= 0) {
-    alert('금액을 올바르게 입력해 주세요!');
+  if (isNaN(amount) || (disc.isDiscounted ? amount < 0 : amount <= 0)) {
+    alert(disc.isDiscounted ? '금액을 0원 이상으로 올바르게 입력해 주세요!' : '금액을 올바르게 입력해 주세요!');
     amountInput?.focus();
     return;
   }
@@ -5249,6 +5403,7 @@ async function addExpenseEntry() {
 
   if (itemInput) itemInput.value = '';
   if (amountInput) amountInput.value = '';
+  resetAbWidgetDiscountFields();
   if (typeof setExpenseNowTime === 'function') setExpenseNowTime();
 
   const newEntry = {
@@ -5263,7 +5418,8 @@ async function addExpenseEntry() {
     payment: payVal,
     title: title,
     memo: title,
-    amount: amount
+    amount: amount,
+    ...disc
   };
 
   let expenses = [];
@@ -8142,12 +8298,21 @@ function ensurePayMethodModalExists() {
   document.body.insertAdjacentHTML('beforeend', modalHTML);
 }
 
-// 3. 결제수단 설정 영역 렌더링 덮어쓰기
+// 3. 결제수단 설정 영역 렌더링 덮어쓰기 (▲▼ 순서 변경 포함)
+function movePayMethod(idx, delta) {
+  const methods = [...getStoredPayMethods()];
+  const targetIdx = idx + delta;
+  if (targetIdx < 0 || targetIdx >= methods.length) return;
+  const temp = methods[idx];
+  methods[idx] = methods[targetIdx];
+  methods[targetIdx] = temp;
+  saveStoredPayMethods(methods);
+}
+
 function renderSettingPayMethods() {
   const container = document.getElementById('settingPayMethodTagList');
-  if(!container) return;
-  
-  // 💡 구버전 UI(인풋창 있는 버전)면 껍데기를 통째로 최신식으로 강제 성형!
+  if (!container) return;
+
   const parent = container.parentElement;
   if (parent && parent.innerHTML.includes('settingNewPayMethodInput')) {
     parent.innerHTML = `
@@ -8159,12 +8324,19 @@ function renderSettingPayMethods() {
     `;
     return setTimeout(renderSettingPayMethods, 10);
   }
-  
+
+  const esc = typeof escapeAbHtml === 'function' ? escapeAbHtml : (s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'));
+  const escJs = typeof escapeAbJs === 'function' ? escapeAbJs : (s => String(s || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;'));
   const methods = getStoredPayMethods();
-  container.innerHTML = methods.map(m => `
-    <div onclick="openPayMethodModal('${m.name}', ${m.target})" class="flex items-center justify-between bg-white border border-stone-200 p-2.5 rounded-xl cursor-pointer hover:border-amber-300 transition shadow-2xs">
-      <div class="font-bold text-stone-700 text-[11px]">${m.name}</div>
-      <div class="text-[10px] text-stone-500 font-mono bg-stone-50 px-1.5 py-0.5 rounded">목표: ${m.target > 0 ? m.target.toLocaleString() + '원' : '없음'}</div>
+
+  container.innerHTML = methods.map((m, idx) => `
+    <div onclick="openPayMethodModal('${escJs(m.name)}', ${Number(m.target) || 0})" class="flex items-center justify-between gap-2 bg-white border border-stone-200 p-2.5 rounded-xl cursor-pointer hover:border-amber-300 transition shadow-2xs">
+      <div class="font-bold text-stone-700 text-[11px] truncate flex-1">${esc(m.name)}</div>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <div class="text-[10px] text-stone-500 font-mono bg-stone-50 px-1.5 py-0.5 rounded">목표: ${m.target > 0 ? m.target.toLocaleString() + '원' : '없음'}</div>
+        <button type="button" onclick="event.stopPropagation(); movePayMethod(${idx}, -1)" ${idx === 0 ? 'disabled' : ''} class="text-[10px] bg-white border border-stone-200 px-1.5 py-0.5 rounded transition ${idx === 0 ? 'text-stone-200 cursor-default' : 'text-stone-500 hover:text-stone-800 hover:bg-stone-50'}" title="위로 이동">▲</button>
+        <button type="button" onclick="event.stopPropagation(); movePayMethod(${idx}, 1)" ${idx === methods.length - 1 ? 'disabled' : ''} class="text-[10px] bg-white border border-stone-200 px-1.5 py-0.5 rounded transition ${idx === methods.length - 1 ? 'text-stone-200 cursor-default' : 'text-stone-500 hover:text-stone-800 hover:bg-stone-50'}" title="아래로 이동">▼</button>
+      </div>
     </div>
   `).join('');
 }
@@ -8220,18 +8392,19 @@ function deletePayMethod(name) {
   closePayMethodModal();
 }
 
-// 5. 지출 통계 모달 덮어쓰기 (카드 실적 달성 여부 프로그레스 바 탑재!)
+// 5. 지출 통계 모달 덮어쓰기 (카드 실적 + 할인·절약 요약 탑재)
 function openBudgetStatsModal() {
   const y = window.abCurrentYear || new Date().getFullYear();
   const m = window.abCurrentMonth || (new Date().getMonth() + 1);
   const data = getMonthExpensesData(y, m);
   const payMethods = getStoredPayMethods();
+  const esc = typeof escapeAbHtml === 'function' ? escapeAbHtml : (s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'));
 
-  const payHtml = Object.keys(data.payTotals).sort((a,b)=>data.payTotals[b]-data.payTotals[a]).map(k => {
+  const payHtml = Object.keys(data.payTotals).sort((a, b) => data.payTotals[b] - data.payTotals[a]).map(k => {
     const amt = data.payTotals[k];
     const pm = payMethods.find(p => p.name === k);
     const target = pm ? pm.target : 0;
-    
+
     if (target > 0) {
       const pct = Math.min(100, Math.round((amt / target) * 100));
       const isMet = amt >= target;
@@ -8239,7 +8412,7 @@ function openBudgetStatsModal() {
       return `
         <div class="mb-3 p-2 bg-white rounded-xl border border-stone-100 shadow-2xs">
           <div class="flex justify-between items-end mb-1.5">
-            <span class="font-bold text-stone-700 text-xs">${k}</span>
+            <span class="font-bold text-stone-700 text-xs">${esc(k)}</span>
             <div class="text-right">
               <div class="text-[11px] font-bold text-stone-800 font-mono">${amt.toLocaleString()}원 <span class="${isMet ? 'text-emerald-500' : 'text-stone-400'} text-[10px]">(${pct}%)</span></div>
               <div class="text-[9px] text-stone-400 font-mono mt-0.5">목표: ${target.toLocaleString()}원 ${isMet ? '✅ 달성' : '🏃‍♂️ 진행중'}</div>
@@ -8250,30 +8423,72 @@ function openBudgetStatsModal() {
           </div>
         </div>
       `;
-    } else {
-      const pctTotal = data.monthTotal > 0 ? Math.round((amt/data.monthTotal)*100) : 0;
-      return `
-        <div class="mb-2">
-          <div class="flex justify-between text-[11px] mb-1">
-            <span class="font-bold text-stone-700">${k}</span>
-            <span class="text-stone-600 font-mono">${amt.toLocaleString()}원 <span class="text-[9px] text-stone-400">(${pctTotal}%)</span></span>
-          </div>
-          <div class="w-full bg-stone-200 rounded-full h-1.5">
-            <div class="bg-stone-400 h-1.5 rounded-full shadow-xs" style="width:${pctTotal}%"></div>
-          </div>
-        </div>
-      `;
     }
+    const pctTotal = data.monthTotal > 0 ? Math.round((amt / data.monthTotal) * 100) : 0;
+    return `
+      <div class="mb-2">
+        <div class="flex justify-between text-[11px] mb-1">
+          <span class="font-bold text-stone-700">${esc(k)}</span>
+          <span class="text-stone-600 font-mono">${amt.toLocaleString()}원 <span class="text-[9px] text-stone-400">(${pctTotal}%)</span></span>
+        </div>
+        <div class="w-full bg-stone-200 rounded-full h-1.5">
+          <div class="bg-stone-400 h-1.5 rounded-full shadow-xs" style="width:${pctTotal}%"></div>
+        </div>
+      </div>
+    `;
   }).join('');
 
-  const catHtml = Object.keys(data.catTotals).sort((a,b)=>data.catTotals[b]-data.catTotals[a]).map(k => {
+  const catHtml = Object.keys(data.catTotals).sort((a, b) => data.catTotals[b] - data.catTotals[a]).map(k => {
     const amt = data.catTotals[k];
-    const pct = data.monthTotal > 0 ? Math.round((amt/data.monthTotal)*100) : 0;
-    return `<div class="mb-2"><div class="flex justify-between text-[11px] mb-1"><span class="font-bold text-stone-700">${k}</span><span class="text-stone-600 font-mono">${amt.toLocaleString()}원 <span class="text-[9px] text-stone-400">(${pct}%)</span></span></div><div class="w-full bg-stone-200 rounded-full h-1.5"><div class="bg-amber-400 h-1.5 rounded-full shadow-xs" style="width:${pct}%"></div></div></div>`;
+    const pct = data.monthTotal > 0 ? Math.round((amt / data.monthTotal) * 100) : 0;
+    return `<div class="mb-2"><div class="flex justify-between text-[11px] mb-1"><span class="font-bold text-stone-700">${esc(k)}</span><span class="text-stone-600 font-mono">${amt.toLocaleString()}원 <span class="text-[9px] text-stone-400">(${pct}%)</span></span></div><div class="w-full bg-stone-200 rounded-full h-1.5"><div class="bg-amber-400 h-1.5 rounded-full shadow-xs" style="width:${pct}%"></div></div></div>`;
   }).join('');
 
   document.getElementById('statsModalMonthTitle').innerHTML = `<span>📊</span> ${y}년 ${m}월 지출 통계`;
-  document.getElementById('statsModalTotal').innerText = `${data.monthTotal.toLocaleString()}원`;
+  const totalEl = document.getElementById('statsModalTotal');
+  if (totalEl) {
+    totalEl.innerText = `${data.monthTotal.toLocaleString()}원`;
+
+    let savedBox = document.getElementById('statsModalSavedSummary');
+    if (!savedBox) {
+      savedBox = document.createElement('div');
+      savedBox.id = 'statsModalSavedSummary';
+      const modalContent = document.querySelector('#modalBudgetStats > div');
+      let anchor = totalEl.closest('.rounded-xl');
+      if (!anchor || anchor === modalContent) anchor = totalEl.parentElement;
+      if (anchor && anchor !== modalContent && anchor.parentElement) {
+        anchor.insertAdjacentElement('afterend', savedBox);
+      } else if (modalContent) {
+        modalContent.insertBefore(savedBox, document.getElementById('statsPayContainer')?.parentElement || null);
+      }
+    }
+
+    const savedCount = data.savedCount || 0;
+    const savedTotal = data.savedTotal || 0;
+    const savedTypeTotals = data.savedTypeTotals || {};
+    if (savedBox) {
+      if (savedCount > 0) {
+        const typeText = Object.keys(savedTypeTotals)
+          .map(t => {
+            const info = savedTypeTotals[t];
+            return `${esc(t)} ${info.count}건${info.amount > 0 ? `(${info.amount.toLocaleString()}원)` : ''}`;
+          })
+          .join(' · ');
+        savedBox.className = 'bg-teal-50/80 border border-teal-200/80 rounded-xl px-3 py-2 text-[11px] space-y-0.5';
+        savedBox.innerHTML = `
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-bold text-teal-900">🏷️ 할인·절약 (${savedCount}건)</span>
+            <span class="font-mono font-bold text-teal-700">${savedTotal > 0 ? `${savedTotal.toLocaleString()}원 절약` : '금액 미기재'}</span>
+          </div>
+          ${typeText ? `<div class="text-[10px] text-teal-700/90">${typeText}</div>` : ''}
+        `;
+      } else {
+        savedBox.className = 'hidden';
+        savedBox.innerHTML = '';
+      }
+    }
+  }
+
   document.getElementById('statsPayContainer').innerHTML = payHtml || '<p class="text-xs text-stone-400 text-center py-2">결제 내역이 없습니다.</p>';
   document.getElementById('statsCatContainer').innerHTML = catHtml || '<p class="text-xs text-stone-400 text-center py-2">지출 내역이 없습니다.</p>';
 
@@ -8957,9 +9172,20 @@ function refreshPayMethodSelects() {
   refreshExpenseWidgetDropdowns();
 }
 
-// 📊 월별 지출 집계 (메모리 캐시 직결)
+// 📊 월별 지출 집계 (메모리 캐시 직결 · 할인/절약 집계 포함)
 function getMonthExpensesData(year, month) {
-  const result = { dailyTotals: {}, monthTotal: 0, totalCount: 0, catTotals: {}, payTotals: {} };
+  const result = {
+    dailyTotals: {},
+    dailyCounts: {},
+    dailySaved: {},
+    monthTotal: 0,
+    totalCount: 0,
+    savedTotal: 0,
+    savedCount: 0,
+    savedTypeTotals: {},
+    catTotals: {},
+    payTotals: {}
+  };
   const prefix = `${getAbYm(year, month)}-`;
 
   Object.keys(window.mingleAbDaysCache || {}).forEach(dateStr => {
@@ -8967,18 +9193,37 @@ function getMonthExpensesData(year, month) {
     const dayData = window.mingleAbDaysCache[dateStr] || {};
     const expenses = Array.isArray(dayData.expenses) ? dayData.expenses : [];
     let daySum = 0;
+    let dayCnt = 0;
+    let daySaved = 0;
+
     expenses.forEach(item => {
       const amt = Number(item.amount) || 0;
       daySum += amt;
+      dayCnt += 1;
       result.monthTotal += amt;
       result.totalCount += 1;
+
+      if (item.isDiscounted) {
+        const sAmt = Number(item.discountAmount) || 0;
+        const sType = AB_DISCOUNT_META[item.discountType] ? item.discountType : '할인';
+        result.savedCount += 1;
+        result.savedTotal += sAmt;
+        daySaved += sAmt;
+        if (!result.savedTypeTotals[sType]) result.savedTypeTotals[sType] = { count: 0, amount: 0 };
+        result.savedTypeTotals[sType].count += 1;
+        result.savedTypeTotals[sType].amount += sAmt;
+      }
+
       const main = item.mainCat || (item.category && item.category.includes('/') ? item.category.split('/')[0].trim() : '기타');
       result.catTotals[main] = (result.catTotals[main] || 0) + amt;
       const payRaw = item.payMethod || item.payment || '기타';
       const pay = typeof payRaw === 'object' ? (payRaw.name || '기타') : payRaw;
       result.payTotals[pay] = (result.payTotals[pay] || 0) + amt;
     });
+
+    if (dayCnt > 0) result.dailyCounts[dateStr] = dayCnt;
     if (daySum > 0) result.dailyTotals[dateStr] = daySum;
+    if (daySaved > 0) result.dailySaved[dateStr] = daySaved;
   });
   return result;
 }
@@ -9010,7 +9255,12 @@ function renderAccountBookCalendar() {
   const totalEl = document.getElementById('abMonthTotalExpense');
   if (totalEl) totalEl.innerText = `${monthData.monthTotal.toLocaleString()}원`;
   const countBadge = document.getElementById('abMonthCountBadge');
-  if (countBadge) countBadge.innerText = `총 ${monthData.totalCount}건 기록`;
+  if (countBadge) {
+    const savedSuffix = monthData.savedCount > 0
+      ? (monthData.savedTotal > 0 ? ` · 절약 ${monthData.savedTotal.toLocaleString()}원` : ` · 할인 ${monthData.savedCount}건`)
+      : '';
+    countBadge.innerText = `총 ${monthData.totalCount}건 기록${savedSuffix}`;
+  }
 
   const grid = document.getElementById('abCalendarGrid');
   if (!grid) return;
@@ -9028,6 +9278,7 @@ function renderAccountBookCalendar() {
   for (let d = 1; d <= lastDate; d++) {
     const dateStr = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
     const dayTotal = monthData.dailyTotals[dateStr] || 0;
+    const dayCount = monthData.dailyCounts[dateStr] || 0;
     const isSelected = window.abSelectedDate === dateStr;
 
     const cell = document.createElement('div');
@@ -9039,7 +9290,11 @@ function renderAccountBookCalendar() {
     cell.className = `h-12 border rounded-lg p-0.5 flex flex-col justify-between cursor-pointer transition text-left ${borderClass}`;
     cell.innerHTML = `
       <span class="text-[10px] text-stone-600 leading-none pl-0.5">${d}</span>
-      ${dayTotal > 0 ? `<span class="text-[9px] font-mono font-semibold text-rose-600 truncate text-right pr-0.5 leading-none">-${dayTotal >= 10000 ? Math.round(dayTotal / 10000) + '만' : dayTotal.toLocaleString()}</span>` : '<span class="h-2"></span>'}
+      ${dayTotal > 0
+        ? `<span class="text-[9px] font-mono font-semibold text-rose-600 truncate text-right pr-0.5 leading-none">-${dayTotal >= 10000 ? Math.round(dayTotal / 10000) + '만' : dayTotal.toLocaleString()}</span>`
+        : (dayCount > 0
+          ? `<span class="text-[9px] font-mono font-semibold text-teal-600 truncate text-right pr-0.5 leading-none">0원</span>`
+          : '<span class="h-2"></span>')}
     `;
     grid.appendChild(cell);
   }
@@ -9070,6 +9325,8 @@ function renderSelectedDayExpenses() {
   const expenses = sortAbExpensesByTime(dayData.expenses);
   listEl.innerHTML = '';
   let sum = 0;
+  let savedSum = 0;
+  let savedCount = 0;
 
   if (expenses.length === 0) {
     listEl.innerHTML = '<p class="text-[11px] text-stone-300 italic text-center py-3">지출 내역이 없습니다 ✨</p>';
@@ -9079,21 +9336,30 @@ function renderSelectedDayExpenses() {
   expenses.forEach((item, idx) => {
     const amt = Number(item.amount) || 0;
     sum += amt;
+    if (item.isDiscounted) {
+      savedCount += 1;
+      savedSum += Number(item.discountAmount) || 0;
+    }
+
     const rawCat = item.category || item.subCategory || '';
     const displaySubCat = item.subCat || (rawCat.includes('/') ? rawCat.split('/').pop().trim() : (rawCat || '기타'));
     const payRaw = item.payMethod || item.payment || '카드';
     const displayPay = typeof payRaw === 'object' ? (payRaw.name || '카드') : payRaw;
     const itemIdJs = escapeAbJs(item.id !== undefined ? String(item.id) : '');
+    const discBadge = getAbDiscountBadgeHtml(item);
 
     const row = document.createElement('div');
     row.className = 'flex items-center justify-between bg-stone-50 border border-stone-150 rounded-xl px-2.5 py-1.5 hover:bg-stone-100/70 cursor-pointer transition text-xs';
     row.onclick = () => openEditAccountBookExpenseModal(targetDate, idx, item.id !== undefined ? String(item.id) : null);
     row.innerHTML = `
-      <div class="flex items-center gap-1.5 min-w-0 flex-1">
-        <span class="font-mono text-[10px] text-stone-400 shrink-0">${escapeAbHtml(item.time || '--:--')}</span>
-        <span class="px-1.5 py-0.5 rounded bg-amber-100/60 text-amber-800 text-[10px] font-medium border border-amber-200/50 shrink-0">${escapeAbHtml(displaySubCat)}</span>
-        <span class="truncate font-medium text-stone-800">${escapeAbHtml(item.title || item.memo || '지출')}</span>
-        <span class="text-[10px] text-stone-400 shrink-0">(${escapeAbHtml(displayPay)})</span>
+      <div class="min-w-0 flex-1 space-y-0.5">
+        <div class="flex items-center gap-1.5 min-w-0">
+          <span class="font-mono text-[10px] text-stone-400 shrink-0">${escapeAbHtml(item.time || '--:--')}</span>
+          <span class="px-1.5 py-0.5 rounded bg-amber-100/60 text-amber-800 text-[10px] font-medium border border-amber-200/50 shrink-0">${escapeAbHtml(displaySubCat)}</span>
+          <span class="truncate font-medium text-stone-800">${escapeAbHtml(item.title || item.memo || '지출')}</span>
+          <span class="text-[10px] text-stone-400 shrink-0">(${escapeAbHtml(displayPay)})</span>
+        </div>
+        ${discBadge ? `<div class="flex items-center gap-1 pl-0.5">${discBadge}</div>` : ''}
       </div>
       <div class="flex items-center gap-1.5 shrink-0 ml-2">
         <span class="font-mono font-bold text-stone-900">${amt.toLocaleString()}원</span>
@@ -9110,6 +9376,16 @@ function renderSelectedDayExpenses() {
     <span class="font-mono font-bold text-stone-900 text-sm">${sum.toLocaleString()}원</span>
   `;
   listEl.appendChild(totalRow);
+
+  if (savedCount > 0) {
+    const savedRow = document.createElement('div');
+    savedRow.className = 'flex items-center justify-between pt-1 text-[11px] px-1 text-teal-700 font-medium';
+    savedRow.innerHTML = `
+      <span>🏷️ 일별 할인·절약 (${savedCount}건)</span>
+      <span class="font-mono font-bold">${savedSum > 0 ? `${savedSum.toLocaleString()}원 절약` : '금액 미기재'}</span>
+    `;
+    listEl.appendChild(savedRow);
+  }
 }
 
 // 🗓️ 전체 리스트 타임라인 뷰
@@ -9132,12 +9408,19 @@ function renderBudgetDashboard() {
 
   let allItems = [];
   let monthTotalSum = 0;
+  let monthSavedSum = 0;
+  let monthSavedCount = 0;
+
   Object.keys(window.mingleAbDaysCache || {}).forEach(dateStr => {
     if (!dateStr.startsWith(prefix)) return;
     const dayData = window.mingleAbDaysCache[dateStr] || {};
     (Array.isArray(dayData.expenses) ? dayData.expenses : []).forEach(e => {
       allItems.push({ ...e, _date: dateStr });
       monthTotalSum += Number(e.amount) || 0;
+      if (e.isDiscounted) {
+        monthSavedCount += 1;
+        monthSavedSum += Number(e.discountAmount) || 0;
+      }
     });
   });
 
@@ -9154,6 +9437,7 @@ function renderBudgetDashboard() {
       <div class="text-center">
         <div class="font-bold text-stone-800 text-sm">${y}년 ${m}월</div>
         <div class="text-[11px] text-rose-600 font-bold font-mono">총 -${monthTotalSum.toLocaleString()}원</div>
+        ${monthSavedCount > 0 ? `<div class="text-[10px] text-teal-700 font-bold font-mono mt-0.5">🏷️ 할인 ${monthSavedCount}건${monthSavedSum > 0 ? ` · ${monthSavedSum.toLocaleString()}원 절약` : ''}</div>` : ''}
       </div>
       <button type="button" onclick="changeBudgetListMonth(1)" class="p-1 px-3 text-stone-400 hover:text-stone-700 font-bold bg-stone-50 rounded-lg">▶</button>
     </div>
@@ -9171,11 +9455,13 @@ function renderBudgetDashboard() {
         html += `<div class="text-[10px] font-bold text-stone-500 mt-4 mb-1 pl-1">${parseInt(parts[1], 10)}월 ${parseInt(parts[2], 10)}일</div>`;
         lastDate = itemDate;
       }
+      const amt = parseFloat(item.amount || 0);
       const rawCat = item.category || item.subCategory || '';
       const displaySubCat = item.subCat || (rawCat.includes('/') ? rawCat.split('/').pop().trim() : (rawCat || '기타'));
       const payRaw = item.payMethod || item.payment || '';
       const displayPay = typeof payRaw === 'object' ? (payRaw.name || '') : payRaw;
       const itemIdJs = escapeAbJs(item.id !== undefined ? String(item.id) : '');
+      const discBadge = getAbDiscountBadgeHtml(item);
 
       html += `
         <div onclick="openEditAccountBookExpenseModal('${escapeAbJs(itemDate)}', 0, '${itemIdJs}')" class="p-3 rounded-xl bg-white border border-stone-200 flex items-center justify-between text-xs cursor-pointer hover:border-amber-300 transition shadow-2xs">
@@ -9184,11 +9470,12 @@ function renderBudgetDashboard() {
               <span class="font-bold text-stone-800">${escapeAbHtml(item.memo || item.title || '지출')}</span>
               <span class="text-[9px] bg-amber-50 text-amber-800 px-1.5 py-0.2 rounded font-semibold border border-amber-200/50">${escapeAbHtml(displaySubCat)}</span>
               ${displayPay ? `<span class="text-[9px] text-stone-400 border border-stone-200 px-1 rounded">${escapeAbHtml(displayPay)}</span>` : ''}
+              ${discBadge}
             </div>
             <div class="text-[10px] text-stone-400 mt-0.5 font-mono">${escapeAbHtml(item.time || '')}</div>
           </div>
           <div class="flex items-center gap-2 shrink-0">
-            <span class="font-bold font-mono text-rose-700">-${parseFloat(item.amount || 0).toLocaleString()}원</span>
+            <span class="font-bold font-mono ${amt > 0 ? 'text-rose-700' : 'text-teal-700'}">${amt > 0 ? `-${amt.toLocaleString()}원` : '0원'}</span>
             <button type="button" onclick="event.stopPropagation(); deleteAccountBookExpenseEntry('${escapeAbJs(itemDate)}', 0, '${itemIdJs}')" class="text-stone-300 hover:text-rose-500 text-sm px-1 font-bold">✕</button>
           </div>
         </div>
@@ -9242,6 +9529,22 @@ function renderAccountBookBudget() {
       hint.innerText = '👆 이 박스를 누르면 카드 실적/통계를 볼 수 있어요!';
       budgetBox.appendChild(hint);
     }
+
+    let abSavedLine = document.getElementById('abMonthSavedSummary');
+    if (!abSavedLine) {
+      abSavedLine = document.createElement('div');
+      abSavedLine.id = 'abMonthSavedSummary';
+      const hintEl = document.getElementById('statsClickHint');
+      if (hintEl) budgetBox.insertBefore(abSavedLine, hintEl);
+      else budgetBox.appendChild(abSavedLine);
+    }
+    if (monthData.savedCount > 0) {
+      abSavedLine.className = 'text-[10px] font-bold text-teal-700 bg-teal-50/80 border border-teal-200/70 rounded-lg px-2.5 py-1 mt-2 flex items-center justify-between';
+      abSavedLine.innerHTML = `<span>🏷️ 이번 달 할인·절약 (${monthData.savedCount}건)</span><span class="font-mono">${monthData.savedTotal > 0 ? `${monthData.savedTotal.toLocaleString()}원` : '금액 미기재'}</span>`;
+    } else {
+      abSavedLine.className = 'hidden';
+      abSavedLine.innerHTML = '';
+    }
   }
 
   const catListEl = document.getElementById('abCategoryBudgetList');
@@ -9291,7 +9594,7 @@ function openSetTotalBudgetModal() {
   }
 }
 
-// ➕✏️ 가계부 서랍 지출 추가·수정·삭제 (Firebase 직결)
+// ➕✏️ 가계부 서랍 지출 추가·수정·삭제 (할인 · Firebase 직결)
 function openAddAccountBookExpenseModal(defaultDate) {
   subscribeAccountBookSettings();
   const cats = getStoredCategories();
@@ -9329,8 +9632,9 @@ function openAddAccountBookExpenseModal(defaultDate) {
         <div><label class="text-[10px] text-stone-500 font-medium block mb-1">지출 내용</label><input type="text" id="addAbExpTitle" placeholder="예: 맛있는 점심" class="w-full border border-stone-200 rounded-lg px-2 py-1 text-stone-800 text-xs"></div>
         <div class="grid grid-cols-2 gap-2">
           <div><label class="text-[10px] text-stone-500 font-medium block mb-1">결제수단</label><select id="addAbExpPay" class="w-full border border-stone-200 rounded-lg px-2 py-1 text-stone-800 bg-white text-xs">${payMethods.map(m => `<option value="${escapeAbHtml(m)}">${escapeAbHtml(m)}</option>`).join('')}</select></div>
-          <div><label class="text-[10px] text-stone-500 font-medium block mb-1">금액 (원)</label><input type="number" id="addAbExpAmt" placeholder="0" class="w-full border border-stone-200 rounded-lg px-2 py-1 text-stone-800 font-mono font-bold text-xs"></div>
+          <div><label class="text-[10px] text-stone-500 font-medium block mb-1">금액 (원)</label><input type="number" id="addAbExpAmt" placeholder="0" min="0" class="w-full border border-stone-200 rounded-lg px-2 py-1 text-stone-800 font-mono font-bold text-xs"></div>
         </div>
+        ${renderAbDiscountFieldsHtml('abAdd', false, '쿠폰', '')}
       </div>
       <div class="flex gap-2 pt-1.5">
         <button type="button" onclick="document.getElementById('modalAbExpenseAdd').classList.add('hidden')" class="flex-1 py-1.5 bg-stone-100 text-stone-600 rounded-xl hover:bg-stone-200 font-medium text-xs">취소</button>
@@ -9350,10 +9654,13 @@ async function saveNewAccountBookExpense() {
   const subCat = document.getElementById('addAbExpSubCat').value;
   const titleVal = document.getElementById('addAbExpTitle').value.trim();
   const payVal = document.getElementById('addAbExpPay').value;
-  const amtVal = parseFloat(document.getElementById('addAbExpAmt').value) || 0;
+  const amtVal = parseFloat(document.getElementById('addAbExpAmt').value);
+  const disc = readAbDiscountFields('abAdd');
 
   if (!dateVal) return alert('날짜를 입력해주세요.');
-  if (amtVal <= 0) return alert('금액을 입력해주세요.');
+  if (isNaN(amtVal) || (disc.isDiscounted ? amtVal < 0 : amtVal <= 0)) {
+    return alert(disc.isDiscounted ? '금액을 0원 이상으로 입력해주세요.' : '금액을 입력해주세요.');
+  }
 
   let expenses = [];
   if (typeof db !== 'undefined' && db) {
@@ -9379,7 +9686,8 @@ async function saveNewAccountBookExpense() {
     memo: titleVal || subCat,
     payMethod: payVal,
     payment: payVal,
-    amount: amtVal
+    amount: amtVal,
+    ...disc
   });
   expenses.sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
 
@@ -9462,8 +9770,9 @@ function openEditAccountBookExpenseModal(dateStr, idx, expId = null) {
         <div><label class="text-[10px] text-stone-500 font-medium block mb-1">지출 내용</label><input type="text" id="editAbExpTitle" value="${escapeAbHtml(item.title || item.memo || '')}" class="w-full border border-stone-200 rounded-lg px-2 py-1 text-stone-800 text-xs"></div>
         <div class="grid grid-cols-2 gap-2">
           <div><label class="text-[10px] text-stone-500 font-medium block mb-1">결제수단</label><select id="editAbExpPay" class="w-full border border-stone-200 rounded-lg px-2 py-1 text-stone-800 bg-white text-xs">${payMethods.map(m => `<option value="${escapeAbHtml(m)}" ${m === curPay ? 'selected' : ''}>${escapeAbHtml(m)}</option>`).join('')}</select></div>
-          <div><label class="text-[10px] text-stone-500 font-medium block mb-1">금액 (원)</label><input type="number" id="editAbExpAmt" value="${escapeAbHtml(item.amount || 0)}" class="w-full border border-stone-200 rounded-lg px-2 py-1 text-stone-800 font-mono font-bold text-xs"></div>
+          <div><label class="text-[10px] text-stone-500 font-medium block mb-1">금액 (원)</label><input type="number" id="editAbExpAmt" value="${escapeAbHtml(item.amount !== undefined && item.amount !== null ? item.amount : 0)}" min="0" class="w-full border border-stone-200 rounded-lg px-2 py-1 text-stone-800 font-mono font-bold text-xs"></div>
         </div>
+        ${renderAbDiscountFieldsHtml('abEdit', item.isDiscounted, item.discountType || '쿠폰', item.discountAmount)}
       </div>
       <div class="flex gap-2 pt-1.5">
         <button type="button" onclick="document.getElementById('modalAbExpenseEdit').classList.add('hidden')" class="flex-1 py-1.5 bg-stone-100 text-stone-600 rounded-xl hover:bg-stone-200 font-medium text-xs">취소</button>
@@ -9483,7 +9792,12 @@ async function saveEditedAccountBookExpenseSafe() {
   const subCat = document.getElementById('editAbExpSubCat').value;
   const newTitle = document.getElementById('editAbExpTitle').value.trim();
   const newPay = document.getElementById('editAbExpPay').value;
-  const newAmt = parseFloat(document.getElementById('editAbExpAmt').value) || 0;
+  const newAmt = parseFloat(document.getElementById('editAbExpAmt').value);
+  const disc = readAbDiscountFields('abEdit');
+
+  if (isNaN(newAmt) || (disc.isDiscounted ? newAmt < 0 : newAmt <= 0)) {
+    return alert(disc.isDiscounted ? '금액을 0원 이상으로 입력해주세요.' : '금액을 입력해주세요.');
+  }
 
   let oldExpenses = [];
   if (typeof db !== 'undefined' && db) {
@@ -9506,7 +9820,8 @@ async function saveEditedAccountBookExpenseSafe() {
     memo: newTitle || subCat,
     payMethod: newPay,
     payment: newPay,
-    amount: newAmt
+    amount: newAmt,
+    ...disc
   };
 
   if (newDate === oldDate) {
