@@ -9671,12 +9671,102 @@ function deleteBookMasterTagItem(idx) {
 }
 
 // -------------------------------------------------------------------------
-// 3-4. 공용 나홀로 불판 엔진 (독서 책장 · 콘텐츠 보관함 공용 · 최신순 위로 쌓기)
 // -------------------------------------------------------------------------
+// 3-4. 공용 나홀로 불판 엔진 (통합 타임라인 · 회차 선택 · Enter 즉시 전송)
+// -------------------------------------------------------------------------
+let liveThreadShiftHeld = false;
+let liveThreadLastSubmitTs = 0;
+
 function getLiveThreadDocId(domain, itemId, scopeKey = 'all') {
   const safeItem = String(itemId || '').replace(/\//g, '_');
   const safeScope = String(scopeKey || 'all').replace(/\//g, '_');
   return `${domain}_${safeItem}__${safeScope}`;
+}
+
+function parseMediaEpisodeNumbers(str) {
+  const raw = String(str || '').trim();
+  if (!raw) return [];
+  const nums = new Set();
+
+  // 범위: 1~4화, 1-4회
+  const rangeRe = /(\d+)\s*[~\-]\s*(\d+)\s*(?:화|회)/g;
+  let m;
+  while ((m = rangeRe.exec(raw)) !== null) {
+    const start = parseInt(m[1], 10);
+    const end = parseInt(m[2], 10);
+    if (!isNaN(start) && !isNaN(end) && start > 0 && start <= end && (end - start) <= 200) {
+      for (let i = start; i <= end; i++) nums.add(i);
+    }
+  }
+
+  // 쉼표 나열: 1, 2, 3화
+  const listRe = /(\d+(?:\s*,\s*\d+)+)\s*(?:화|회)/g;
+  while ((m = listRe.exec(raw)) !== null) {
+    m[1].split(',').forEach(part => {
+      const n = parseInt(part.trim(), 10);
+      if (!isNaN(n) && n > 0) nums.add(n);
+    });
+  }
+
+  // 단건: 12화, 3회, EP.4
+  const singleRe = /(?:^|[^\d])(\d+)\s*(?:화|회)/g;
+  while ((m = singleRe.exec(raw)) !== null) {
+    const n = parseInt(m[1], 10);
+    if (!isNaN(n) && n > 0) nums.add(n);
+  }
+  const epRe = /ep\.?\s*(\d+)/gi;
+  while ((m = epRe.exec(raw)) !== null) {
+    const n = parseInt(m[1], 10);
+    if (!isNaN(n) && n > 0) nums.add(n);
+  }
+
+  return Array.from(nums).sort((a, b) => a - b);
+}
+
+function formatSelectedEpisodeNumbers(numArr) {
+  const unique = Array.from(new Set(
+    (Array.isArray(numArr) ? numArr : []).map(n => parseInt(n, 10)).filter(n => !isNaN(n) && n > 0)
+  )).sort((a, b) => a - b);
+  if (unique.length === 0) return '';
+
+  const ranges = [];
+  let start = unique[0];
+  let end = unique[0];
+  for (let i = 1; i < unique.length; i++) {
+    if (unique[i] === end + 1) {
+      end = unique[i];
+    } else {
+      ranges.push(start === end ? `${start}화` : `${start}~${end}화`);
+      start = unique[i];
+      end = unique[i];
+    }
+  }
+  ranges.push(start === end ? `${start}화` : `${start}~${end}화`);
+  return ranges.join(', ');
+}
+
+function getLiveThreadParentItem(domain, itemId) {
+  const targetId = String(itemId);
+  if (domain === 'media') {
+    return (window.mingleMediaList || []).find(m => String(m.id) === targetId) || null;
+  }
+  if (domain === 'book') {
+    return getBooksMaster().find(b => String(b.id) === targetId) || null;
+  }
+  return null;
+}
+
+function resolveLegacyScopeLabel(domain, item, scopeKey) {
+  if (!item || !scopeKey || scopeKey === 'all') return '';
+  if (domain === 'media') {
+    const log = (Array.isArray(item.logs) ? item.logs : []).find(l => String(l.id) === String(scopeKey));
+    return log ? String(log.episode || '').trim() : '';
+  }
+  if (domain === 'book') {
+    const log = (Array.isArray(item.history) ? item.history : []).find(l => String(l.id) === String(scopeKey));
+    return log ? String(log.amount || log.date || '독서').trim() : '';
+  }
+  return '';
 }
 
 function subscribeLiveThreadsForDomain(domain) {
@@ -9696,6 +9786,7 @@ function subscribeLiveThreadsForDomain(domain) {
       if (domain === 'media' && typeof renderMediaShelf === 'function') renderMediaShelf();
       syncLiveThreadCountsInOpenModals();
       if (window.activeLiveThreadCtx && window.activeLiveThreadCtx.domain === domain) {
+        renderLiveThreadTagBar();
         renderLiveThreadModalComments();
       }
     }, err => console.error('나홀로 불판 구독 오류:', err));
@@ -9705,6 +9796,32 @@ function getLiveThreadComments(domain, itemId, scopeKey = 'all') {
   const docId = getLiveThreadDocId(domain, itemId, scopeKey);
   const doc = window.mingleLiveThreadsCache[docId];
   return (doc && Array.isArray(doc.comments)) ? doc.comments : [];
+}
+
+function getItemMergedLiveThreadComments(domain, itemId) {
+  const targetId = String(itemId);
+  const item = getLiveThreadParentItem(domain, targetId);
+  const merged = [];
+
+  Object.values(window.mingleLiveThreadsCache || {}).forEach(doc => {
+    if (!doc || doc.domain !== domain || String(doc.itemId) !== targetId || !Array.isArray(doc.comments)) return;
+    const resolvedScopeLabel = resolveLegacyScopeLabel(domain, item, doc.scopeKey);
+    doc.comments.forEach(c => {
+      if (!c) return;
+      const label = String(c.epLabel || resolvedScopeLabel || '').trim();
+      const tagKey = String(c.tagKey || (doc.scopeKey && doc.scopeKey !== 'all' ? doc.scopeKey : '') || label).trim();
+      merged.push({
+        ...c,
+        _docId: doc.id,
+        _scopeKey: doc.scopeKey || 'all',
+        _resolvedLabel: label,
+        _resolvedTagKey: tagKey
+      });
+    });
+  });
+
+  merged.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  return merged;
 }
 
 function getItemTotalLiveThreadCount(domain, itemId) {
@@ -9718,45 +9835,141 @@ function getItemTotalLiveThreadCount(domain, itemId) {
   return sum;
 }
 
-function searchMatchesItemLiveThreads(domain, itemId, qLower) {
-  if (!qLower) return false;
+function doesScopeHaveLiveThread(domain, itemId, scopeKey, epLabel = '') {
   const targetId = String(itemId);
-  return Object.values(window.mingleLiveThreadsCache || {}).some(doc => {
-    if (!doc || doc.domain !== domain || String(doc.itemId) !== targetId || !Array.isArray(doc.comments)) return false;
-    return doc.comments.some(c =>
-      String(c.text || '').toLowerCase().includes(qLower) ||
-      String(c.marker || '').toLowerCase().includes(qLower) ||
-      String(c.date || '').toLowerCase().includes(qLower)
-    );
+  const item = getLiveThreadParentItem(domain, targetId);
+  const totalEp = domain === 'media' ? (parseInt(item?.totalEpisodes, 10) || 0) : 0;
+  const targetEpNums = (domain === 'media' && totalEp > 0) ? parseMediaEpisodeNumbers(epLabel) : [];
+
+  const comments = getItemMergedLiveThreadComments(domain, targetId);
+  return comments.some(c => {
+    if (scopeKey && (c._scopeKey === String(scopeKey) || c.tagKey === String(scopeKey))) return true;
+    if (epLabel && (c._resolvedLabel === epLabel || c.epLabel === epLabel || c.tagKey === epLabel)) return true;
+    if (targetEpNums.length > 0) {
+      const cNums = parseMediaEpisodeNumbers(c._resolvedLabel || c.epLabel || '');
+      if (cNums.some(n => targetEpNums.includes(n))) return true;
+    }
+    return false;
   });
 }
 
+function searchMatchesItemLiveThreads(domain, itemId, qLower) {
+  if (!qLower) return false;
+  return getItemMergedLiveThreadComments(domain, itemId).some(c =>
+    String(c.text || '').toLowerCase().includes(qLower) ||
+    String(c.marker || '').toLowerCase().includes(qLower) ||
+    String(c._resolvedLabel || '').toLowerCase().includes(qLower) ||
+    String(c.date || '').toLowerCase().includes(qLower)
+  );
+}
+
 function syncLiveThreadCountsInOpenModals() {
-  document.querySelectorAll('[data-lt-count-doc]').forEach(el => {
-    const docId = el.getAttribute('data-lt-count-doc');
-    const doc = window.mingleLiveThreadsCache[docId];
-    const cnt = (doc && Array.isArray(doc.comments)) ? doc.comments.length : 0;
-    const mode = el.getAttribute('data-lt-mode') || 'chip';
-    if (mode === 'full') {
-      el.innerText = cnt > 0 ? `${cnt}개` : '시작하기';
-    } else {
-      el.innerText = cnt > 0 ? `(${cnt})` : '';
-    }
+  // 메인 불판 버튼: 숫자 없이 상태 텍스트만 갱신
+  document.querySelectorAll('[data-lt-main-item]').forEach(el => {
+    const domain = el.getAttribute('data-lt-main-domain');
+    const itemId = el.getAttribute('data-lt-main-item');
+    const cnt = getItemTotalLiveThreadCount(domain, itemId);
+    el.innerText = cnt > 0 ? '열기 ▸' : '시작하기';
   });
+
+  // 회차/독서 기록별 버튼: 숫자 없이 불판 유무만 표시
+  document.querySelectorAll('[data-lt-scope-item]').forEach(btn => {
+    const domain = btn.getAttribute('data-lt-scope-domain');
+    const itemId = btn.getAttribute('data-lt-scope-item');
+    const scopeKey = btn.getAttribute('data-lt-scope-key') || '';
+    const epLabel = btn.getAttribute('data-lt-scope-ep') || '';
+    const hasThread = doesScopeHaveLiveThread(domain, itemId, scopeKey, epLabel);
+    btn.className = hasThread
+      ? 'bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 px-1.5 py-0.5 rounded-md text-[9px] font-bold transition'
+      : 'bg-stone-50 hover:bg-orange-50 text-stone-400 hover:text-orange-700 border border-stone-200 hover:border-orange-200 px-1.5 py-0.5 rounded-md text-[9px] font-bold transition';
+    btn.innerText = hasThread ? '🔥 불판' : '불판';
+  });
+
+  // 모달 내부 상단 제목 옆: 전체 불판 총개수만 표시
+  if (window.activeLiveThreadCtx) {
+    const badgeEl = document.getElementById('liveThreadCountBadge');
+    if (badgeEl) {
+      badgeEl.innerText = `${getItemTotalLiveThreadCount(window.activeLiveThreadCtx.domain, window.activeLiveThreadCtx.itemId)}`;
+    }
+  }
+}
+
+function getLiveThreadTagChoices(ctx) {
+  if (!ctx) return [];
+  const item = getLiveThreadParentItem(ctx.domain, ctx.itemId);
+  const choices = [];
+  const seen = new Set();
+
+  const pushChoice = (key, label) => {
+    const cleanKey = String(key || '').trim();
+    const cleanLabel = String(label || '').trim();
+    if (!cleanKey || !cleanLabel || seen.has(cleanKey)) return;
+    seen.add(cleanKey);
+    choices.push({ key: cleanKey, label: cleanLabel });
+  };
+
+  if (ctx.domain === 'media') {
+    const totalEp = parseInt(item?.totalEpisodes, 10) || 0;
+    for (let i = 1; i <= totalEp; i++) {
+      pushChoice(`${i}화`, `${i}화`);
+    }
+    if (Array.isArray(item?.logs)) {
+      item.logs.forEach(l => {
+        const ep = String(l?.episode || '').trim();
+        if (!ep) return;
+        if (totalEp > 0) {
+          const nums = parseMediaEpisodeNumbers(ep);
+          if (nums.length === 1 && nums[0] >= 1 && nums[0] <= totalEp && ep === `${nums[0]}화`) return;
+        }
+        pushChoice(ep, ep);
+      });
+    }
+    // 기존 댓글에만 남아 있는 라벨 보전
+    getItemMergedLiveThreadComments('media', ctx.itemId).forEach(c => {
+      if (c._resolvedLabel && !seen.has(c._resolvedLabel)) {
+        pushChoice(c._resolvedLabel, c._resolvedLabel);
+      }
+    });
+  } else if (ctx.domain === 'book') {
+    if (Array.isArray(item?.history)) {
+      item.history.forEach(l => {
+        if (!l || !l.id) return;
+        const lbl = [l.amount || '독서', l.date ? String(l.date).slice(5).replace('-', '.') : ''].filter(Boolean).join(' · ');
+        pushChoice(String(l.id), lbl);
+      });
+    }
+  }
+
+  return choices;
+}
+
+function commentMatchesLiveThreadFilter(c, ctx) {
+  if (!ctx || !ctx.filterActive || !ctx.selectedTag) return true;
+  const filterKey = String(ctx.selectedTag);
+  const filterLabel = String(ctx.selectedTagLabel || ctx.selectedTag);
+
+  if (String(c.tagKey || '') === filterKey) return true;
+  if (String(c._scopeKey || '') === filterKey) return true;
+  if (String(c._resolvedLabel || '') === filterLabel || String(c.epLabel || '') === filterLabel) return true;
+
+  if (ctx.domain === 'media') {
+    const item = getLiveThreadParentItem('media', ctx.itemId);
+    const totalEp = parseInt(item?.totalEpisodes, 10) || 0;
+    if (totalEp > 0) {
+      const targetNums = parseMediaEpisodeNumbers(filterLabel);
+      const commentNums = parseMediaEpisodeNumbers(c._resolvedLabel || c.epLabel || '');
+      if (targetNums.length > 0 && commentNums.length > 0 && commentNums.some(n => targetNums.includes(n))) {
+        return true;
+      }
+    }
+  }
+
+  return false;
 }
 
 function formatLiveThreadMarkerInput(el, markerType, format) {
   if (!el) return;
-  if (markerType === 'media') {
-    const digits = el.value.replace(/[^0-9]/g, '');
-    if (!digits) { el.value = ''; return; }
-    if (digits.length <= 2) { el.value = `0:${digits.padStart(2, '0')}`; return; }
-    if (digits.length <= 4) {
-      el.value = `${parseInt(digits.slice(0, digits.length - 2), 10)}:${digits.slice(-2)}`;
-      return;
-    }
-    el.value = `${parseInt(digits.slice(0, digits.length - 4), 10)}:${digits.slice(-4, -2)}:${digits.slice(-2)}`;
-  } else {
+  if (markerType === 'book') {
     el.value = formatBookPositionUnit(el.value, format || '종이책');
   }
 }
@@ -9787,14 +10000,17 @@ function openBookLiveThreadForLog(bookId, logIdx) {
     saveBooksMaster(books);
   }
 
+  const label = [log.amount || '독서', log.date ? String(log.date).slice(5).replace('-', '.') : ''].filter(Boolean).join(' · ');
   openLiveThreadModal({
     domain: 'book',
     itemId: String(book.id),
-    scopeKey: String(log.id),
     title: book.title || '도서',
-    subtitle: `📜 ${log.date || ''} · ${log.amount || '독서'}`,
+    subtitle: '📚 통합 독서 불판',
     markerType: 'book',
-    format: book.format || '종이책'
+    format: book.format || '종이책',
+    selectedTag: String(log.id),
+    selectedTagLabel: label,
+    filterActive: true
   });
 }
 
@@ -9804,19 +10020,102 @@ function openBookLiveThreadAll(bookId) {
   openLiveThreadModal({
     domain: 'book',
     itemId: String(book.id),
-    scopeKey: 'all',
     title: book.title || '도서',
-    subtitle: '📚 책 전체 불판',
+    subtitle: '📚 통합 독서 불판',
     markerType: 'book',
-    format: book.format || '종이책'
+    format: book.format || '종이책',
+    selectedTag: '',
+    selectedTagLabel: '',
+    filterActive: false
   });
+}
+
+function selectLiveThreadTag(tagKey, tagLabel = '') {
+  const ctx = window.activeLiveThreadCtx;
+  if (!ctx) return;
+  ctx.selectedTag = tagKey || '';
+  ctx.selectedTagLabel = tagKey ? (tagLabel || tagKey) : '';
+  if (!ctx.selectedTag) ctx.filterActive = false;
+  renderLiveThreadTagBar();
+  renderLiveThreadModalComments();
+}
+
+function setLiveThreadFilterActive(isActive) {
+  const ctx = window.activeLiveThreadCtx;
+  if (!ctx) return;
+  ctx.filterActive = Boolean(isActive && ctx.selectedTag);
+  renderLiveThreadTagBar();
+  renderLiveThreadModalComments();
+}
+
+function renderLiveThreadTagBar() {
+  const ctx = window.activeLiveThreadCtx;
+  const barEl = document.getElementById('liveThreadTagBarWrap');
+  const filterWrapEl = document.getElementById('liveThreadFilterToggleWrap');
+  if (!ctx) return;
+
+  const choices = getLiveThreadTagChoices(ctx);
+  if (barEl) {
+    if (choices.length === 0) {
+      barEl.className = 'hidden';
+      barEl.innerHTML = '';
+    } else {
+      const labelTitle = ctx.domain === 'media' ? '📺 회차' : '📜 기록';
+      const noneActive = !ctx.selectedTag;
+      const noneBtn = `<button type="button" data-lt-tag-key="" data-lt-tag-label="" class="px-2 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap shrink-0 transition ${noneActive ? 'bg-stone-800 text-white border-stone-800' : 'bg-white text-stone-500 border-orange-200/80 hover:bg-orange-100/60'}">전체</button>`;
+      const chipsHtml = choices.map(ch => {
+        const active = ctx.selectedTag === ch.key;
+        return `<button type="button" data-lt-tag-key="${escapeBookHtml(ch.key)}" data-lt-tag-label="${escapeBookHtml(ch.label)}" class="px-2 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap shrink-0 transition ${active ? 'bg-orange-500 text-white border-orange-500 shadow-2xs' : 'bg-white text-stone-600 border-orange-200/80 hover:bg-orange-100/60'}">${escapeBookHtml(ch.label)}</button>`;
+      }).join('');
+
+      barEl.className = 'flex items-center gap-1.5';
+      barEl.innerHTML = `
+        <span class="text-[10px] font-bold text-orange-800 shrink-0">${labelTitle}</span>
+        <div class="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5 flex-1 min-w-0">
+          ${noneBtn}${chipsHtml}
+        </div>
+      `;
+      barEl.querySelectorAll('[data-lt-tag-key]').forEach(btn => {
+        btn.onclick = () => selectLiveThreadTag(btn.getAttribute('data-lt-tag-key'), btn.getAttribute('data-lt-tag-label'));
+      });
+    }
+  }
+
+  if (filterWrapEl) {
+    if (!ctx.selectedTag) {
+      filterWrapEl.className = 'hidden';
+      filterWrapEl.innerHTML = '';
+    } else {
+      const shortLbl = ctx.selectedTagLabel.length > 14 ? ctx.selectedTagLabel.slice(0, 14) + '…' : ctx.selectedTagLabel;
+      filterWrapEl.className = 'px-3 py-1.5 bg-white border-b border-stone-100 flex items-center justify-between gap-2 shrink-0';
+      filterWrapEl.innerHTML = `
+        <span class="text-[10px] text-stone-500 truncate">새 댓글 태그: <b class="text-orange-700">${escapeBookHtml(ctx.selectedTagLabel)}</b></span>
+        <div class="flex bg-stone-100 p-0.5 rounded-lg text-[10px] shrink-0">
+          <button type="button" onclick="setLiveThreadFilterActive(false)" class="px-2 py-0.5 rounded-md font-bold transition ${!ctx.filterActive ? 'bg-white text-stone-800 shadow-2xs' : 'text-stone-500'}">전체 보기</button>
+          <button type="button" onclick="setLiveThreadFilterActive(true)" class="px-2 py-0.5 rounded-md font-bold transition ${ctx.filterActive ? 'bg-orange-500 text-white shadow-2xs' : 'text-stone-500'}">${escapeBookHtml(shortLbl)}만</button>
+        </div>
+      `;
+    }
+  }
 }
 
 function openLiveThreadModal(ctx) {
   if (!ctx || !ctx.domain || !ctx.itemId) return;
   subscribeLiveThreadsForDomain(ctx.domain);
-  window.activeLiveThreadCtx = { ...ctx, scopeKey: ctx.scopeKey || 'all' };
+
+  window.activeLiveThreadCtx = {
+    domain: ctx.domain,
+    itemId: String(ctx.itemId),
+    title: ctx.title || '',
+    subtitle: ctx.subtitle || '',
+    markerType: ctx.markerType || (ctx.domain === 'book' ? 'book' : 'media'),
+    format: ctx.format || '종이책',
+    selectedTag: ctx.selectedTag || '',
+    selectedTagLabel: ctx.selectedTagLabel || ctx.selectedTag || '',
+    filterActive: Boolean(ctx.filterActive && ctx.selectedTag)
+  };
   liveThreadEditingId = null;
+  liveThreadShiftHeld = false;
 
   let modal = document.getElementById('modalLiveThread');
   if (!modal) {
@@ -9825,46 +10124,79 @@ function openLiveThreadModal(ctx) {
     document.body.appendChild(modal);
   }
 
-  const isMedia = ctx.markerType === 'media';
-  const isPct = !isMedia && (ctx.format === '전자책' || ctx.format === '오디오북');
-  const markerPh = isMedia ? '영상시간 1234 → 12:34' : (isPct ? '진행률 42%' : '쪽수 p.52');
-  const markerIcon = isMedia ? '⏱️' : '🔖';
+  const isBook = window.activeLiveThreadCtx.markerType === 'book';
+  const isPct = isBook && (window.activeLiveThreadCtx.format === '전자책' || window.activeLiveThreadCtx.format === '오디오북');
+  const markerPh = isPct ? '진행률 42%' : '쪽수 p.52';
 
   modal.className = 'fixed inset-0 z-[115] bg-black/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4';
   modal.innerHTML = `
     <div class="bg-[#fffdfb] rounded-2xl w-full max-w-md max-h-[88vh] flex flex-col shadow-2xl border border-orange-200/90 overflow-hidden">
-      <!-- 상단 헤더 -->
+      <!-- 상단 헤더 (전체 불판 총개수만 모달 안에 표시) -->
       <div class="px-4 py-3 bg-white border-b border-stone-100 flex items-center justify-between gap-2 shrink-0">
         <div class="min-w-0">
           <h4 class="text-xs font-extrabold text-stone-800 truncate flex items-center gap-1">
             <span>🔥</span>
-            <span class="truncate">${escapeBookHtml(ctx.title)}</span>
+            <span class="truncate">${escapeBookHtml(window.activeLiveThreadCtx.title)}</span>
             <span id="liveThreadCountBadge" class="text-[10px] font-mono text-orange-600 bg-orange-50 border border-orange-200 px-1.5 py-0.2 rounded-full shrink-0">0</span>
           </h4>
-          <p class="text-[10px] text-stone-400 truncate mt-0.5">${escapeBookHtml(ctx.subtitle || '')}</p>
+          <p class="text-[10px] text-stone-400 truncate mt-0.5">${escapeBookHtml(window.activeLiveThreadCtx.subtitle || '')}</p>
         </div>
         <button type="button" onclick="closeLiveThreadModal()" class="bg-stone-100 hover:bg-rose-100 hover:text-rose-500 text-stone-500 px-2 py-1 rounded-lg text-xs font-bold shrink-0 transition">✕</button>
       </div>
 
-      <!-- 상단 고정 입력창 (최신순 위로 쌓기 구조) -->
+      <!-- 상단 고정 입력창 -->
       <div class="p-3 bg-orange-50/60 border-b border-orange-100 space-y-2 shrink-0">
-        <div class="flex items-center gap-1.5">
-          <span class="text-[11px] text-orange-700 font-bold shrink-0">${markerIcon}</span>
-          <input type="text" id="liveThreadMarkerInput" placeholder="${markerPh} (선택)" onblur="formatLiveThreadMarkerInput(this, '${isMedia ? 'media' : 'book'}', '${escapeBookJs(ctx.format || '종이책')}')" class="w-40 bg-white border border-orange-200/90 rounded-lg px-2 py-1 text-[11px] font-mono text-stone-700 focus:outline-none focus:border-orange-400">
-          <span class="ml-auto text-[9px] text-stone-400">현재 시각 자동 기록</span>
-        </div>
+        <div id="liveThreadTagBarWrap" class="hidden"></div>
+        ${isBook ? `
+          <div class="flex items-center gap-1.5">
+            <span class="text-[11px] text-orange-700 font-bold shrink-0">🔖</span>
+            <input type="text" id="liveThreadMarkerInput" placeholder="${markerPh} (선택)" onblur="formatLiveThreadMarkerInput(this, 'book', '${escapeBookJs(window.activeLiveThreadCtx.format)}')" class="w-32 bg-white border border-orange-200/90 rounded-lg px-2 py-1 text-[11px] font-mono text-stone-700 focus:outline-none focus:border-orange-400">
+            <span class="ml-auto text-[9px] text-stone-400">Enter 등록 · 시각 자동 기록</span>
+          </div>
+        ` : ''}
         <div class="flex items-end gap-1.5">
-          <textarea id="liveThreadTextInput" rows="2" oninput="autoResizeLiveThreadTextarea(this)" onkeydown="if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){event.preventDefault();addLiveThreadComment();}" placeholder="지금 드는 생각이나 드립을 바로 남겨보세요... 🔥" class="flex-1 bg-white border border-orange-200/90 rounded-xl px-3 py-2 text-xs text-stone-800 placeholder:text-stone-300 leading-relaxed resize-none focus:outline-none focus:border-orange-400 max-h-32 overflow-y-auto"></textarea>
+          <textarea id="liveThreadTextInput" rows="1" enterkeyhint="send" placeholder="지금 드는 생각이나 드립을 Enter로 바로 남겨보세요... 🔥" class="flex-1 bg-white border border-orange-200/90 rounded-xl px-3 py-2 text-xs text-stone-800 placeholder:text-stone-300 leading-relaxed resize-none focus:outline-none focus:border-orange-400 max-h-32 overflow-y-auto"></textarea>
           <button type="button" onclick="addLiveThreadComment()" class="bg-orange-500 hover:bg-orange-600 text-white px-3 py-2 rounded-xl text-xs font-bold shadow-2xs shrink-0 transition">🔥 달기</button>
         </div>
       </div>
 
-      <!-- 최신순 댓글 피드 (위가 최신) -->
+      <!-- 전체 보기 / 해당 회차·기록만 토글 -->
+      <div id="liveThreadFilterToggleWrap" class="hidden"></div>
+
+      <!-- 최신순 통합 댓글 피드 -->
       <div id="liveThreadCommentsList" class="flex-1 overflow-y-auto no-scrollbar p-3 space-y-2"></div>
     </div>
   `;
 
+  const ta = document.getElementById('liveThreadTextInput');
+  if (ta) {
+    ta.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') liveThreadShiftHeld = !!e.shiftKey;
+      if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.isComposing || e.keyCode === 229) return;
+      e.preventDefault();
+      addLiveThreadComment();
+    });
+    ta.addEventListener('keyup', (e) => {
+      if (e.key === 'Enter' || e.key === 'Shift') liveThreadShiftHeld = !!e.shiftKey;
+    });
+    ta.addEventListener('beforeinput', (e) => {
+      if ((e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph') && !liveThreadShiftHeld && !e.isComposing && e.cancelable) {
+        e.preventDefault();
+        addLiveThreadComment();
+      }
+    });
+    ta.addEventListener('input', (e) => {
+      if ((e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph') && !liveThreadShiftHeld) {
+        addLiveThreadComment();
+        return;
+      }
+      autoResizeLiveThreadTextarea(ta);
+    });
+  }
+
   modal.classList.remove('hidden');
+  renderLiveThreadTagBar();
   renderLiveThreadModalComments();
   setTimeout(() => document.getElementById('liveThreadTextInput')?.focus(), 40);
 }
@@ -9872,7 +10204,9 @@ function openLiveThreadModal(ctx) {
 function closeLiveThreadModal() {
   window.activeLiveThreadCtx = null;
   liveThreadEditingId = null;
+  liveThreadShiftHeld = false;
   document.getElementById('modalLiveThread')?.classList.add('hidden');
+  syncLiveThreadCountsInOpenModals();
 }
 
 function renderLiveThreadModalComments() {
@@ -9881,32 +10215,45 @@ function renderLiveThreadModalComments() {
   const badgeEl = document.getElementById('liveThreadCountBadge');
   if (!ctx || !listEl) return;
 
-  const comments = [...getLiveThreadComments(ctx.domain, ctx.itemId, ctx.scopeKey)]
-    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  const allComments = getItemMergedLiveThreadComments(ctx.domain, ctx.itemId);
+  if (badgeEl) badgeEl.innerText = `${allComments.length}`;
 
-  if (badgeEl) badgeEl.innerText = `${comments.length}`;
+  const comments = allComments.filter(c => commentMatchesLiveThreadFilter(c, ctx));
 
   if (comments.length === 0) {
+    const emptyMsg = (ctx.filterActive && ctx.selectedTagLabel)
+      ? `[${escapeBookHtml(ctx.selectedTagLabel)}] 불판 댓글이 아직 없어요 🔥`
+      : '아직 달린 불판 댓글이 없어요 🔥';
     listEl.innerHTML = `
       <div class="text-center text-stone-400 text-xs py-10 space-y-1">
-        <p>아직 달린 불판 댓글이 없어요 🔥</p>
-        <p class="text-[10px]">위 입력창에 첫 실시간 감상을 던져보세요!</p>
+        <p>${emptyMsg}</p>
+        <p class="text-[10px]">위 입력창에 적고 Enter를 누르면 바로 등록돼요!</p>
       </div>
     `;
     return;
   }
 
-  const isMedia = ctx.markerType === 'media';
-  const markerIcon = isMedia ? '⏱️' : '🔖';
+  const isBook = ctx.markerType === 'book';
+  const choices = getLiveThreadTagChoices(ctx);
 
   listEl.innerHTML = comments.map(c => {
     const cid = escapeBookJs(c.id);
     if (liveThreadEditingId === c.id) {
+      const curTagVal = c._resolvedTagKey || c.tagKey || c._resolvedLabel || '';
+      const hasCurInChoices = choices.some(ch => ch.key === curTagVal || ch.label === (c._resolvedLabel || ''));
+      const tagSelectHtml = (choices.length > 0 || (c._resolvedLabel && !isBook)) ? `
+        <select id="ltEditTag_${escapeBookHtml(c.id)}" class="bg-white border border-orange-300 rounded-lg px-2 py-0.5 text-[10px] font-bold text-stone-700 max-w-[160px]">
+          <option value="">태그 없음</option>
+          ${choices.map(ch => `<option value="${escapeBookHtml(ch.key)}" ${ch.key === curTagVal || ch.label === c._resolvedLabel ? 'selected' : ''}>${escapeBookHtml(ch.label)}</option>`).join('')}
+          ${!hasCurInChoices && c._resolvedLabel ? `<option value="${escapeBookHtml(curTagVal || c._resolvedLabel)}" selected>${escapeBookHtml(c._resolvedLabel)}</option>` : ''}
+        </select>
+      ` : '';
+
       return `
         <div class="bg-orange-50 border border-orange-300 rounded-xl p-2.5 space-y-1.5 text-xs">
-          <div class="flex items-center gap-1.5">
-            <span class="text-[10px] font-bold text-orange-800">${markerIcon}</span>
-            <input type="text" id="ltEditMarker_${escapeBookHtml(c.id)}" value="${escapeBookHtml(c.marker || '')}" onblur="formatLiveThreadMarkerInput(this, '${isMedia ? 'media' : 'book'}', '${escapeBookJs(ctx.format || '종이책')}')" placeholder="위치(선택)" class="w-28 bg-white border border-orange-300 rounded-lg px-2 py-0.5 text-[10px] font-mono">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            ${tagSelectHtml}
+            ${isBook ? `<input type="text" id="ltEditMarker_${escapeBookHtml(c.id)}" value="${escapeBookHtml(c.marker || '')}" onblur="formatLiveThreadMarkerInput(this, 'book', '${escapeBookJs(ctx.format || '종이책')}')" placeholder="🔖 위치(선택)" class="w-24 bg-white border border-orange-300 rounded-lg px-2 py-0.5 text-[10px] font-mono">` : ''}
           </div>
           <textarea id="ltEditText_${escapeBookHtml(c.id)}" rows="2" oninput="autoResizeLiveThreadTextarea(this)" class="w-full bg-white border border-orange-300 rounded-lg px-2.5 py-1.5 text-xs text-stone-800 resize-none focus:outline-none">${escapeBookHtml(c.text || '')}</textarea>
           <div class="flex justify-end gap-1.5">
@@ -9917,12 +10264,20 @@ function renderLiveThreadModalComments() {
       `;
     }
 
+    const labelBadge = c._resolvedLabel
+      ? `<span class="${isBook ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-indigo-50 text-indigo-800 border-indigo-200'} border px-1.5 py-0.2 rounded font-bold text-[9px] shrink-0">${escapeBookHtml(c._resolvedLabel)}</span>`
+      : '';
+    const markerBadge = c.marker
+      ? `<span class="bg-orange-50 text-orange-800 border border-orange-200 px-1.5 py-0.2 rounded font-mono font-bold text-[9px] shrink-0">${isBook ? '🔖' : '⏱️'} ${escapeBookHtml(c.marker)}</span>`
+      : '';
+
     return `
       <div class="bg-white border border-stone-200/80 rounded-xl px-3 py-2.5 shadow-2xs space-y-1">
         <div class="flex items-center justify-between gap-2 text-[10px]">
-          <div class="flex items-center gap-1.5 min-w-0">
+          <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
             <span class="font-mono font-bold text-stone-400 shrink-0">${escapeBookHtml(formatLiveThreadClock(c))}</span>
-            ${c.marker ? `<span class="bg-orange-50 text-orange-800 border border-orange-200 px-1.5 py-0.2 rounded font-mono font-bold text-[9px] shrink-0">${markerIcon} ${escapeBookHtml(c.marker)}</span>` : ''}
+            ${labelBadge}
+            ${markerBadge}
             ${c.updatedAt ? `<span class="text-[9px] text-stone-300">(수정)</span>` : ''}
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
@@ -9939,26 +10294,36 @@ function renderLiveThreadModalComments() {
 function addLiveThreadComment() {
   const ctx = window.activeLiveThreadCtx;
   if (!ctx || !db) return;
+  if (Date.now() - liveThreadLastSubmitTs < 150) return;
 
-  const markerEl = document.getElementById('liveThreadMarkerInput');
+  const isBook = ctx.markerType === 'book';
+  const markerEl = isBook ? document.getElementById('liveThreadMarkerInput') : null;
   const textEl = document.getElementById('liveThreadTextInput');
   if (markerEl && markerEl.value.trim()) {
-    formatLiveThreadMarkerInput(markerEl, ctx.markerType === 'media' ? 'media' : 'book', ctx.format || '종이책');
+    formatLiveThreadMarkerInput(markerEl, 'book', ctx.format || '종이책');
   }
+
   const marker = markerEl ? markerEl.value.trim() : '';
   const text = textEl ? textEl.value.trim() : '';
   if (!text) {
-    textEl?.focus();
+    if (textEl) {
+      textEl.value = '';
+      textEl.style.height = 'auto';
+      textEl.focus();
+    }
     return;
   }
 
+  liveThreadLastSubmitTs = Date.now();
   const { date, time, ts } = getMingleNowDateTime();
-  const docId = getLiveThreadDocId(ctx.domain, ctx.itemId, ctx.scopeKey);
-  const existing = getLiveThreadComments(ctx.domain, ctx.itemId, ctx.scopeKey);
+  const docId = getLiveThreadDocId(ctx.domain, ctx.itemId, 'all');
+  const existing = getLiveThreadComments(ctx.domain, ctx.itemId, 'all');
   const newComment = {
     id: `lt_${ts}_${Math.floor(Math.random() * 1000)}`,
     text,
     marker,
+    tagKey: ctx.selectedTag || '',
+    epLabel: ctx.selectedTagLabel || '',
     date,
     time,
     createdAt: ts
@@ -9972,13 +10337,16 @@ function addLiveThreadComment() {
   const nextDoc = {
     domain: ctx.domain,
     itemId: String(ctx.itemId),
-    scopeKey: String(ctx.scopeKey),
+    scopeKey: 'all',
     updatedAt: ts,
     comments: nextComments
   };
   window.mingleLiveThreadsCache[docId] = { id: docId, ...nextDoc };
   renderLiveThreadModalComments();
   syncLiveThreadCountsInOpenModals();
+  if (ctx.domain === 'book' && typeof renderBookShelf === 'function') renderBookShelf();
+  if (ctx.domain === 'media' && typeof renderMediaShelf === 'function') renderMediaShelf();
+
   db.collection('mingle_live_threads').doc(docId).set(nextDoc, { merge: true }).catch(console.error);
   textEl?.focus();
 }
@@ -10001,37 +10369,53 @@ function saveEditLiveThreadComment(commentId) {
   const ctx = window.activeLiveThreadCtx;
   if (!ctx || !db) return;
 
+  const isBook = ctx.markerType === 'book';
   const textEl = document.getElementById(`ltEditText_${commentId}`);
-  const markerEl = document.getElementById(`ltEditMarker_${commentId}`);
+  const markerEl = isBook ? document.getElementById(`ltEditMarker_${commentId}`) : null;
+  const tagEl = document.getElementById(`ltEditTag_${commentId}`);
   if (markerEl && markerEl.value.trim()) {
-    formatLiveThreadMarkerInput(markerEl, ctx.markerType === 'media' ? 'media' : 'book', ctx.format || '종이책');
+    formatLiveThreadMarkerInput(markerEl, 'book', ctx.format || '종이책');
   }
+
   const nextText = textEl ? textEl.value.trim() : '';
-  const nextMarker = markerEl ? markerEl.value.trim() : '';
   if (!nextText) {
     alert('댓글 내용을 입력해주세요!');
     textEl?.focus();
     return;
   }
 
-  const docId = getLiveThreadDocId(ctx.domain, ctx.itemId, ctx.scopeKey);
-  const existing = [...getLiveThreadComments(ctx.domain, ctx.itemId, ctx.scopeKey)];
-  const idx = existing.findIndex(c => String(c.id) === String(commentId));
+  const mergedTarget = getItemMergedLiveThreadComments(ctx.domain, ctx.itemId)
+    .find(c => String(c.id) === String(commentId));
+  if (!mergedTarget || !mergedTarget._docId) return;
+
+  const targetDocId = mergedTarget._docId;
+  const targetDoc = window.mingleLiveThreadsCache[targetDocId];
+  if (!targetDoc || !Array.isArray(targetDoc.comments)) return;
+
+  const nextComments = [...targetDoc.comments];
+  const idx = nextComments.findIndex(c => String(c.id) === String(commentId));
   if (idx === -1) return;
 
-  existing[idx] = { ...existing[idx], text: nextText, marker: nextMarker, updatedAt: Date.now() };
-  liveThreadEditingId = null;
-
-  if (window.mingleLiveThreadsCache[docId]) {
-    window.mingleLiveThreadsCache[docId].comments = existing;
+  const updated = { ...nextComments[idx], text: nextText, updatedAt: Date.now() };
+  if (isBook && markerEl) updated.marker = markerEl.value.trim();
+  if (tagEl) {
+    const selectedOpt = tagEl.options[tagEl.selectedIndex];
+    updated.tagKey = tagEl.value || '';
+    updated.epLabel = (tagEl.value && selectedOpt) ? selectedOpt.textContent.trim() : '';
   }
+
+  nextComments[idx] = updated;
+  liveThreadEditingId = null;
+  targetDoc.comments = nextComments;
+
   renderLiveThreadModalComments();
-  db.collection('mingle_live_threads').doc(docId).set({
-    domain: ctx.domain,
-    itemId: String(ctx.itemId),
-    scopeKey: String(ctx.scopeKey),
+  syncLiveThreadCountsInOpenModals();
+  db.collection('mingle_live_threads').doc(targetDocId).set({
+    domain: targetDoc.domain,
+    itemId: String(targetDoc.itemId),
+    scopeKey: String(targetDoc.scopeKey || 'all'),
     updatedAt: Date.now(),
-    comments: existing
+    comments: nextComments
   }, { merge: true }).catch(console.error);
 }
 
@@ -10040,22 +10424,31 @@ function deleteLiveThreadComment(commentId) {
   if (!ctx || !db) return;
   if (!confirm('이 불판 댓글을 삭제할까요?')) return;
 
-  const docId = getLiveThreadDocId(ctx.domain, ctx.itemId, ctx.scopeKey);
-  const nextComments = getLiveThreadComments(ctx.domain, ctx.itemId, ctx.scopeKey)
-    .filter(c => String(c.id) !== String(commentId));
+  const mergedTarget = getItemMergedLiveThreadComments(ctx.domain, ctx.itemId)
+    .find(c => String(c.id) === String(commentId));
+  if (!mergedTarget || !mergedTarget._docId) return;
 
+  const targetDocId = mergedTarget._docId;
+  const targetDoc = window.mingleLiveThreadsCache[targetDocId];
+  if (!targetDoc || !Array.isArray(targetDoc.comments)) return;
+
+  const nextComments = targetDoc.comments.filter(c => String(c.id) !== String(commentId));
   if (nextComments.length === 0) {
-    delete window.mingleLiveThreadsCache[docId];
+    delete window.mingleLiveThreadsCache[targetDocId];
+    renderLiveThreadTagBar();
     renderLiveThreadModalComments();
     syncLiveThreadCountsInOpenModals();
-    db.collection('mingle_live_threads').doc(docId).delete().catch(console.error);
+    if (ctx.domain === 'book' && typeof renderBookShelf === 'function') renderBookShelf();
+    if (ctx.domain === 'media' && typeof renderMediaShelf === 'function') renderMediaShelf();
+    db.collection('mingle_live_threads').doc(targetDocId).delete().catch(console.error);
   } else {
-    if (window.mingleLiveThreadsCache[docId]) {
-      window.mingleLiveThreadsCache[docId].comments = nextComments;
-    }
+    targetDoc.comments = nextComments;
+    renderLiveThreadTagBar();
     renderLiveThreadModalComments();
     syncLiveThreadCountsInOpenModals();
-    db.collection('mingle_live_threads').doc(docId).set({
+    if (ctx.domain === 'book' && typeof renderBookShelf === 'function') renderBookShelf();
+    if (ctx.domain === 'media' && typeof renderMediaShelf === 'function') renderMediaShelf();
+    db.collection('mingle_live_threads').doc(targetDocId).set({
       updatedAt: Date.now(),
       comments: nextComments
     }, { merge: true }).catch(console.error);
@@ -10296,8 +10689,9 @@ function renderBookShelf() {
       : '';
     const liveTotal = getItemTotalLiveThreadCount('book', b.id);
     const liveBadge = liveTotal > 0
-      ? `<span class="text-[9px] bg-orange-50 text-orange-700 border border-orange-200 px-1.5 py-0.2 rounded font-bold shrink-0">🔥${liveTotal}</span>`
+      ? `<span class="text-[10px] bg-orange-50 border border-orange-200 px-1 py-0.2 rounded leading-none shrink-0" title="불판 기록 있음">🔥</span>`
       : '';
+
 
     const authorPubText = [b.author, b.publisher].filter(Boolean).join(' · ');
 
@@ -10508,14 +10902,12 @@ function openBookViewModal(id) {
     stopped: '<span class="bg-rose-50 text-rose-800 border border-rose-200 text-[10px] px-2 py-0.5 rounded font-bold">⏸️ 보류·중단</span>'
   };
 
-  const fullDocId = getLiveThreadDocId('book', b.id, 'all');
-  const fullCnt = getLiveThreadComments('book', b.id, 'all').length;
+  const totalLiveCnt = getItemTotalLiveThreadCount('book', b.id);
 
   const logs = b.history || [];
   const logsHtml = logs.length > 0 ? logs.map((l, idx) => {
     const scopeKey = l.id ? String(l.id) : '';
-    const logDocId = scopeKey ? getLiveThreadDocId('book', b.id, scopeKey) : '';
-    const logCnt = scopeKey ? getLiveThreadComments('book', b.id, scopeKey).length : 0;
+    const hasLogThread = scopeKey ? doesScopeHaveLiveThread('book', b.id, scopeKey, '') : false;
     return `
       <div class="p-2.5 bg-white rounded-xl border border-emerald-100/80 space-y-1">
         <div class="flex items-center justify-between gap-1 text-[10px]">
@@ -10525,8 +10917,8 @@ function openBookViewModal(id) {
             ${l.timeRange ? `<span class="text-stone-400 font-mono">⏱️ ${escapeBookHtml(l.timeRange)}</span>` : ''}
           </div>
           <div class="flex items-center gap-1 shrink-0">
-            <button type="button" onclick="openBookLiveThreadForLog('${escapeBookJs(b.id)}', ${idx})" class="bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 px-1.5 py-0.5 rounded-md text-[9px] font-bold transition">
-              🔥 불판<span ${logDocId ? `data-lt-count-doc="${escapeBookHtml(logDocId)}" data-lt-mode="chip"` : ''}>${logCnt > 0 ? `(${logCnt})` : ''}</span>
+            <button type="button" data-lt-scope-domain="book" data-lt-scope-item="${escapeBookHtml(b.id)}" data-lt-scope-key="${escapeBookHtml(scopeKey)}" data-lt-scope-ep="" onclick="openBookLiveThreadForLog('${escapeBookJs(b.id)}', ${idx})" class="${hasLogThread ? 'bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200' : 'bg-stone-50 hover:bg-orange-50 text-stone-400 hover:text-orange-700 border border-stone-200 hover:border-orange-200'} px-1.5 py-0.5 rounded-md text-[9px] font-bold transition">
+              ${hasLogThread ? '🔥 불판' : '불판'}
             </button>
             <button type="button" onclick="deleteBookReadingLog('${escapeBookJs(b.id)}', ${idx})" class="text-stone-300 hover:text-rose-500 text-xs px-0.5">✕</button>
           </div>
@@ -10597,10 +10989,10 @@ function openBookViewModal(id) {
         </div>
       </div>
 
-      <!-- 🔥 책 전체 나홀로 불판 버튼 -->
+      <!-- 🔥 통합 나홀로 불판 버튼 (숫자 숨김) -->
       <button type="button" onclick="openBookLiveThreadAll('${escapeBookJs(b.id)}')" class="w-full py-2 px-3 rounded-xl bg-orange-50 hover:bg-orange-100 border border-orange-200 text-orange-800 flex items-center justify-between text-[11px] font-bold transition shadow-2xs">
         <span>🔥 이 책의 나홀로 불판</span>
-        <span data-lt-count-doc="${escapeBookHtml(fullDocId)}" data-lt-mode="full" class="text-[10px] bg-white text-orange-700 border border-orange-200 px-2 py-0.5 rounded-full font-mono">${fullCnt > 0 ? `${fullCnt}개` : '시작하기'}</span>
+        <span data-lt-main-domain="book" data-lt-main-item="${escapeBookHtml(b.id)}" class="text-[10px] bg-white text-orange-700 border border-orange-200 px-2 py-0.5 rounded-full">${totalLiveCnt > 0 ? '열기 ▸' : '시작하기'}</span>
       </button>
 
       <!-- 책 소개 -->
@@ -11735,7 +12127,7 @@ function deleteMediaMasterTagItem(idx) {
 }
 
 // -------------------------------------------------------------------------
-// 4-2. 콘텐츠 보관함 나홀로 불판 연동 (공용 엔진 재사용)
+// 4-2. 콘텐츠 보관함 나홀로 불판 연동 (통합 타임라인 · 회차 선택)
 // -------------------------------------------------------------------------
 function openMediaLiveThreadForLog(mediaId, logIdx) {
   const items = [...(window.mingleMediaList || [])];
@@ -11749,14 +12141,17 @@ function openMediaLiveThreadForLog(mediaId, logIdx) {
     saveMediaListToFirebase(items);
   }
 
+  const epLabel = String(log.episode || '감상').trim();
   if (typeof openLiveThreadModal === 'function') {
     openLiveThreadModal({
       domain: 'media',
       itemId: String(item.id),
-      scopeKey: String(log.id),
       title: item.title || '콘텐츠',
-      subtitle: `📜 ${log.date || ''} · ${log.episode || '감상'}`,
-      markerType: 'media'
+      subtitle: '📺 통합 작품 불판',
+      markerType: 'media',
+      selectedTag: epLabel,
+      selectedTagLabel: epLabel,
+      filterActive: true
     });
   }
 }
@@ -11768,10 +12163,12 @@ function openMediaLiveThreadAll(mediaId) {
     openLiveThreadModal({
       domain: 'media',
       itemId: String(item.id),
-      scopeKey: 'all',
       title: item.title || '콘텐츠',
-      subtitle: '📺 작품 전체 불판',
-      markerType: 'media'
+      subtitle: '📺 통합 작품 불판',
+      markerType: 'media',
+      selectedTag: '',
+      selectedTagLabel: '',
+      filterActive: false
     });
   }
 }
@@ -12009,8 +12406,9 @@ function renderMediaShelf() {
         : '');
     const liveTotal = typeof getItemTotalLiveThreadCount === 'function' ? getItemTotalLiveThreadCount('media', item.id) : 0;
     const liveBadge = liveTotal > 0
-      ? `<span class="text-[9px] bg-orange-50 text-orange-700 border border-orange-200 px-1.5 py-0.2 rounded font-bold shrink-0">🔥${liveTotal}</span>`
+      ? `<span class="text-[10px] bg-orange-50 border border-orange-200 px-1 py-0.2 rounded leading-none shrink-0" title="불판 기록 있음">🔥</span>`
       : '';
+
     const isYt = isYoutubeMedia(item);
     const coverSrc = formatMediaCoverUrl(item.cover);
 
@@ -12168,6 +12566,131 @@ function openMediaModal(editId = null) {
   modal.classList.remove('hidden');
 }
 
+function injectMediaTotalEpisodesField() {
+  if (document.getElementById('mediaTotalEpFieldWrap')) return;
+  const chanWrap = document.getElementById('mediaChannelFieldWrap');
+  const catSel = document.getElementById('mediaInputCategory');
+  const platSel = document.getElementById('mediaInputPlatform');
+  const anchor = chanWrap || (catSel && catSel.closest('.grid')) || (platSel && platSel.closest('.grid')) || (catSel && catSel.parentElement);
+  if (!anchor || !anchor.parentElement) return;
+
+  const wrap = document.createElement('div');
+  wrap.id = 'mediaTotalEpFieldWrap';
+  wrap.className = 'space-y-1';
+  wrap.innerHTML = `
+    <label for="mediaInputTotalEpisodes" class="text-[10px] font-bold text-indigo-700 block">🎬 총 부작 수 <span class="font-normal text-stone-400">(선택 · 입력 시 1화~N화 선택 버튼 생성)</span></label>
+    <div class="flex items-center gap-1.5">
+      <input type="number" id="mediaInputTotalEpisodes" min="1" max="999" inputmode="numeric" placeholder="예: 12" class="w-28 bg-indigo-50/40 border border-indigo-200/80 rounded-xl px-3 py-1.5 text-xs font-mono font-bold text-stone-800 placeholder:text-stone-300 focus:outline-none focus:border-indigo-400">
+      <span class="text-[11px] font-bold text-stone-500">부작 (화)</span>
+    </div>
+  `;
+  if (anchor.nextSibling) anchor.parentElement.insertBefore(wrap, anchor.nextSibling);
+  else anchor.parentElement.appendChild(wrap);
+}
+
+function openMediaModal(editId = null) {
+  const modal = document.getElementById('mediaDetailModal');
+  if (!modal) return;
+
+  subscribeMediaMetaSettings();
+  injectMediaLinkTools();
+  injectMediaChannelField();
+  injectMediaTotalEpisodesField();
+  initMediaTagsPickerUI();
+  setMediaLinkFetchStatus('', 'muted');
+
+  document.getElementById('mediaEditId').value = editId || '';
+  const logsContainer = document.getElementById('mediaLogsEditContainer');
+  if (logsContainer) logsContainer.innerHTML = '';
+
+  const setRewatchSelectValue = (val) => {
+    const sel = document.getElementById('mediaInputRewatch');
+    if (!sel) return;
+    const target = String(val || '1');
+    if (!Array.from(sel.options).some(o => o.value === target)) {
+      const opt = document.createElement('option');
+      opt.value = target;
+      opt.textContent = target;
+      opt.dataset.isDynamicN = '1';
+      sel.appendChild(opt);
+    }
+    sel.value = target;
+  };
+
+  if (editId) {
+    const item = (window.mingleMediaList || []).find(m => String(m.id) === String(editId));
+    if (!item) return;
+
+    document.getElementById('mediaModalTitle').innerHTML = '<span>📺</span> 작품 정보 수정';
+    document.getElementById('mediaModalDeleteBtn')?.classList.remove('hidden');
+
+    document.getElementById('mediaInputTitle').value = item.title || '';
+    document.getElementById('mediaLinkUrl').value = item.linkUrl || '';
+    document.getElementById('mediaCoverUrl').value = item.cover || '';
+    document.getElementById('mediaInputCategory').value = item.category || '드라마';
+    document.getElementById('mediaInputPlatform').value = item.platform || '넷플릭스';
+    if (document.getElementById('mediaInputChannel')) document.getElementById('mediaInputChannel').value = item.channel || '';
+    if (document.getElementById('mediaInputTotalEpisodes')) {
+      document.getElementById('mediaInputTotalEpisodes').value = (parseInt(item.totalEpisodes, 10) > 0) ? String(item.totalEpisodes) : '';
+    }
+    syncMediaChannelFieldVisibility();
+    previewMediaCoverFromUrl(item.cover || '');
+
+    document.getElementById('mediaInputStatus').value = item.status || 'watching';
+    setRewatchSelectValue(item.rewatch || '1');
+    document.getElementById('mediaInputStartDate').value = item.startDate || '';
+    document.getElementById('mediaInputEndDate').value = item.endDate || '';
+    document.getElementById('mediaInputSignal').value = item.signal || 'none';
+    document.getElementById('mediaInputRating').value = canRateMediaItem(item) ? String(item.rating ?? '0') : '0';
+    document.getElementById('mediaInputWishMemo').value = item.wishMemo || '';
+
+    window.mingleMediaSelectedTags = getMediaItemTags(item);
+    window.mingleMediaTagDropOpen = false;
+    const tagSearch = document.getElementById('mediaTagSearchInput');
+    if (tagSearch) tagSearch.value = '';
+    renderMediaTagsPickerUI();
+
+    const revEl = document.getElementById('mediaInputReview');
+    revEl.value = item.review || '';
+    setTimeout(() => { revEl.style.height = ''; revEl.style.height = revEl.scrollHeight + 'px'; }, 10);
+
+    if (Array.isArray(item.logs) && item.logs.length > 0) {
+      item.logs.forEach(l => addMediaEditLogField(l));
+    }
+  } else {
+    document.getElementById('mediaModalTitle').innerHTML = '<span>📺</span> 새 작품 등록';
+    document.getElementById('mediaModalDeleteBtn')?.classList.add('hidden');
+
+    document.getElementById('mediaInputTitle').value = '';
+    document.getElementById('mediaLinkUrl').value = '';
+    document.getElementById('mediaCoverUrl').value = '';
+    document.getElementById('mediaInputCategory').value = '드라마';
+    document.getElementById('mediaInputPlatform').value = '넷플릭스';
+    if (document.getElementById('mediaInputChannel')) document.getElementById('mediaInputChannel').value = '';
+    if (document.getElementById('mediaInputTotalEpisodes')) document.getElementById('mediaInputTotalEpisodes').value = '';
+    syncMediaChannelFieldVisibility();
+    previewMediaCoverFromUrl('');
+
+    document.getElementById('mediaInputStatus').value = 'wish';
+    setRewatchSelectValue('1');
+    document.getElementById('mediaInputStartDate').value = '';
+    document.getElementById('mediaInputEndDate').value = '';
+    document.getElementById('mediaInputSignal').value = 'none';
+    document.getElementById('mediaInputRating').value = '0';
+    document.getElementById('mediaInputWishMemo').value = '';
+
+    window.mingleMediaSelectedTags = [];
+    window.mingleMediaTagDropOpen = false;
+    const tagSearch = document.getElementById('mediaTagSearchInput');
+    if (tagSearch) tagSearch.value = '';
+    renderMediaTagsPickerUI();
+
+    document.getElementById('mediaInputReview').value = '';
+  }
+
+  modal.classList.remove('hidden');
+}
+
 function closeMediaDetailModal() {
   clearTimeout(mediaLinkFetchTimer);
   window.mingleMediaTagDropOpen = false;
@@ -12227,6 +12750,9 @@ function saveMediaMaster() {
   let cover = document.getElementById('mediaCoverUrl').value.trim();
   if (!cover && linkUrl) cover = extractYoutubeThumbnail(linkUrl);
 
+  const rawTotalEp = parseInt(document.getElementById('mediaInputTotalEpisodes')?.value, 10);
+  const totalEpisodes = (!isNaN(rawTotalEp) && rawTotalEp > 0) ? Math.min(999, rawTotalEp) : 0;
+
   const statusVal = document.getElementById('mediaInputStatus').value;
   const rewatchVal = document.getElementById('mediaInputRewatch').value;
   const rawRating = document.getElementById('mediaInputRating').value;
@@ -12244,6 +12770,7 @@ function saveMediaMaster() {
     category: document.getElementById('mediaInputCategory').value,
     platform: document.getElementById('mediaInputPlatform').value,
     channel: document.getElementById('mediaInputChannel')?.value.trim() || '',
+    totalEpisodes,
     status: statusVal,
     rewatch: rewatchVal,
     startDate: document.getElementById('mediaInputStartDate').value,
@@ -12369,12 +12896,77 @@ function onMediaQuickLogLinkInput(url) {
   }, 400);
 }
 
+window._mediaQuickLogSelectedEps = [];
+window._mediaQuickLogActiveItemId = null;
+
+function getLoggedMediaEpisodeSet(item) {
+  const set = new Set();
+  if (!item || !Array.isArray(item.logs)) return set;
+  item.logs.forEach(l => {
+    parseMediaEpisodeNumbers(l?.episode).forEach(n => set.add(n));
+  });
+  return set;
+}
+
+function renderMediaQuickLogEpPicker() {
+  const wrap = document.getElementById('mediaQuickLogEpChipsWrap');
+  const summaryEl = document.getElementById('mediaQuickLogEpSummary');
+  if (!wrap) return;
+
+  const item = (window.mingleMediaList || []).find(m => String(m.id) === String(window._mediaQuickLogActiveItemId));
+  const totalEp = parseInt(item?.totalEpisodes, 10) || 0;
+  if (totalEp <= 0) return;
+
+  const loggedSet = getLoggedMediaEpisodeSet(item);
+  const selectedSet = new Set(window._mediaQuickLogSelectedEps || []);
+
+  let html = '';
+  for (let i = 1; i <= totalEp; i++) {
+    const isSel = selectedSet.has(i);
+    const isLogged = loggedSet.has(i);
+    const cls = isSel
+      ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+      : (isLogged
+        ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+        : 'bg-white text-stone-600 border-stone-200 hover:bg-indigo-50');
+    html += `<button type="button" onclick="toggleMediaQuickLogEp(${i})" class="px-2 py-1 rounded-lg border text-[10px] font-bold font-mono transition ${cls}">${isLogged && !isSel ? '✓' : ''}${i}화</button>`;
+  }
+  wrap.innerHTML = html;
+
+  if (summaryEl) {
+    const formatted = formatSelectedEpisodeNumbers(window._mediaQuickLogSelectedEps);
+    summaryEl.innerText = formatted ? `선택: ${formatted}` : '여러 화 동시 선택 가능 (✓=기록됨)';
+  }
+}
+
+function toggleMediaQuickLogEp(epNum) {
+  const arr = [...(window._mediaQuickLogSelectedEps || [])];
+  const idx = arr.indexOf(epNum);
+  if (idx > -1) arr.splice(idx, 1);
+  else arr.push(epNum);
+  arr.sort((a, b) => a - b);
+  window._mediaQuickLogSelectedEps = arr;
+
+  const epInp = document.getElementById('mediaLogEpisode');
+  if (epInp) epInp.value = formatSelectedEpisodeNumbers(arr);
+  renderMediaQuickLogEpPicker();
+}
+
+function clearMediaQuickLogEps() {
+  window._mediaQuickLogSelectedEps = [];
+  const epInp = document.getElementById('mediaLogEpisode');
+  if (epInp) epInp.value = '';
+  renderMediaQuickLogEpPicker();
+}
+
 function openMediaViewModal(id) {
   const item = (window.mingleMediaList || []).find(m => String(m.id) === String(id));
   if (!item) return;
 
   subscribeMediaMetaSettings();
   window._mediaQuickLogLastAuthor = '';
+  window._mediaQuickLogSelectedEps = [];
+  window._mediaQuickLogActiveItemId = String(item.id);
 
   let modalEl = document.getElementById('modalMediaViewOnly');
   if (!modalEl) {
@@ -12396,20 +12988,25 @@ function openMediaViewModal(id) {
     none: ''
   };
 
+  const totalEp = parseInt(item.totalEpisodes, 10) || 0;
   const rewatchTag = item.rewatch === 'ongoing'
     ? `<span class="bg-teal-50 text-teal-700 px-1.5 py-0.5 rounded text-[10px] font-bold">🔄 상시 시청</span>`
     : (parseInt(item.rewatch, 10) >= 2
       ? `<span class="bg-purple-50 text-purple-700 px-1.5 py-0.5 rounded text-[10px] font-bold">🔁${parseInt(item.rewatch, 10)}회차</span>`
       : '');
+  const totalEpTag = totalEp > 0
+    ? `<span class="bg-stone-100 text-stone-600 px-1.5 py-0.5 rounded text-[10px] font-bold font-mono">${totalEp}부작</span>`
+    : '';
 
-  const fullDocId = typeof getLiveThreadDocId === 'function' ? getLiveThreadDocId('media', item.id, 'all') : '';
-  const fullCnt = typeof getLiveThreadComments === 'function' ? getLiveThreadComments('media', item.id, 'all').length : 0;
+  const totalLiveCnt = typeof getItemTotalLiveThreadCount === 'function' ? getItemTotalLiveThreadCount('media', item.id) : 0;
 
   const logs = item.logs || [];
   const logsHtml = logs.length > 0 ? logs.map((l, idx) => {
     const scopeKey = l.id ? String(l.id) : '';
-    const logDocId = (scopeKey && typeof getLiveThreadDocId === 'function') ? getLiveThreadDocId('media', item.id, scopeKey) : '';
-    const logCnt = (scopeKey && typeof getLiveThreadComments === 'function') ? getLiveThreadComments('media', item.id, scopeKey).length : 0;
+    const epLabel = String(l.episode || '감상').trim();
+    const hasLogThread = typeof doesScopeHaveLiveThread === 'function'
+      ? doesScopeHaveLiveThread('media', item.id, scopeKey, epLabel)
+      : false;
     const epHref = safeMediaHref(l.linkUrl);
     const epCover = formatMediaCoverUrl(l.cover || extractYoutubeThumbnail(l.linkUrl || ''));
     return `
@@ -12421,8 +13018,8 @@ function openMediaViewModal(id) {
             ${l.timeRange ? `<span class="text-stone-400 font-mono">⏱️ ${escapeMediaHtml(l.timeRange)}</span>` : ''}
           </div>
           <div class="flex items-center gap-1 shrink-0">
-            <button type="button" onclick="openMediaLiveThreadForLog('${escapeMediaJs(item.id)}', ${idx})" class="bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 px-1.5 py-0.5 rounded-md text-[9px] font-bold transition">
-              🔥 불판<span ${logDocId ? `data-lt-count-doc="${escapeMediaHtml(logDocId)}" data-lt-mode="chip"` : ''}>${logCnt > 0 ? `(${logCnt})` : ''}</span>
+            <button type="button" data-lt-scope-domain="media" data-lt-scope-item="${escapeMediaHtml(item.id)}" data-lt-scope-key="${escapeMediaHtml(scopeKey)}" data-lt-scope-ep="${escapeMediaHtml(epLabel)}" onclick="openMediaLiveThreadForLog('${escapeMediaJs(item.id)}', ${idx})" class="${hasLogThread ? 'bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200' : 'bg-stone-50 hover:bg-orange-50 text-stone-400 hover:text-orange-700 border border-stone-200 hover:border-orange-200'} px-1.5 py-0.5 rounded-md text-[9px] font-bold transition">
+              ${hasLogThread ? '🔥 불판' : '불판'}
             </button>
             <button type="button" onclick="deleteMediaEpisodeLog('${escapeMediaJs(item.id)}', ${idx})" class="text-stone-300 hover:text-rose-500 text-xs px-0.5">✕</button>
           </div>
@@ -12458,6 +13055,7 @@ function openMediaViewModal(id) {
             <span class="bg-stone-100 text-stone-600 px-1.5 py-0.5 rounded text-[10px] font-medium">${escapeMediaHtml(item.category)}</span>
             <span class="bg-rose-50 text-rose-700 px-1.5 py-0.5 rounded text-[10px] font-bold">${escapeMediaHtml(item.platform)}</span>
             ${item.channel ? `<span class="bg-white text-rose-700 border border-rose-200 px-1.5 py-0.5 rounded text-[10px] font-bold">${escapeMediaHtml(item.channel)}</span>` : ''}
+            ${totalEpTag}
             ${rewatchTag}
           </div>
           <h4 class="font-bold text-sm text-stone-800 leading-snug break-words">${escapeMediaHtml(item.title)}</h4>
@@ -12482,6 +13080,7 @@ function openMediaViewModal(id) {
             <span class="bg-stone-100 px-1.5 py-0.5 rounded font-medium">${escapeMediaHtml(item.category)}</span>
             <span class="bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded font-bold">${escapeMediaHtml(item.platform)}</span>
             ${item.channel ? `<span class="bg-rose-50 text-rose-700 px-1.5 py-0.5 rounded font-bold">${escapeMediaHtml(item.channel)}</span>` : ''}
+            ${totalEpTag}
             ${rewatchTag}
           </div>
           ${ratingVal > 0 ? `<div class="text-[11px] text-amber-500 font-bold">${getRatingStars(ratingVal)} <span class="text-stone-400">${ratingVal.toFixed(1)}</span></div>` : ''}
@@ -12500,10 +13099,10 @@ function openMediaViewModal(id) {
 
       ${headerHtml}
 
-      <!-- 🔥 작품 전체 나홀로 불판 버튼 -->
+      <!-- 🔥 통합 나홀로 불판 버튼 (숫자 숨김) -->
       <button type="button" onclick="openMediaLiveThreadAll('${escapeMediaJs(item.id)}')" class="w-full py-2 px-3 rounded-xl bg-orange-50 hover:bg-orange-100 border border-orange-200 text-orange-800 flex items-center justify-between text-[11px] font-bold transition shadow-2xs">
         <span>🔥 이 작품의 나홀로 불판</span>
-        <span data-lt-count-doc="${escapeMediaHtml(fullDocId)}" data-lt-mode="full" class="text-[10px] bg-white text-orange-700 border border-orange-200 px-2 py-0.5 rounded-full font-mono">${fullCnt > 0 ? `${fullCnt}개` : '시작하기'}</span>
+        <span data-lt-main-domain="media" data-lt-main-item="${escapeMediaHtml(item.id)}" class="text-[10px] bg-white text-orange-700 border border-orange-200 px-2 py-0.5 rounded-full">${totalLiveCnt > 0 ? '열기 ▸' : '시작하기'}</span>
       </button>
 
       ${item.wishMemo || tags.length > 0 || item.review ? `
@@ -12525,9 +13124,18 @@ function openMediaViewModal(id) {
         </div>
 
         <div id="mediaQuickLogForm" class="hidden bg-indigo-50/60 border border-indigo-100 p-3 rounded-xl space-y-2 text-xs">
+          ${totalEp > 0 ? `
+            <div class="space-y-1.5 bg-white/80 border border-indigo-100 rounded-lg p-2">
+              <div class="flex items-center justify-between gap-2 text-[10px]">
+                <span id="mediaQuickLogEpSummary" class="font-bold text-indigo-800 truncate">여러 화 동시 선택 가능 (✓=기록됨)</span>
+                <button type="button" onclick="clearMediaQuickLogEps()" class="text-[9px] text-stone-400 hover:text-rose-500 font-bold shrink-0">선택 해제</button>
+              </div>
+              <div id="mediaQuickLogEpChipsWrap" class="flex flex-wrap gap-1 max-h-28 overflow-y-auto"></div>
+            </div>
+          ` : ''}
           <div class="grid grid-cols-2 gap-1.5">
             <input type="date" id="mediaLogDate" value="${currentDate}" class="bg-white border border-indigo-200/80 rounded-lg px-2 py-1 text-[11px]">
-            <input type="text" id="mediaLogEpisode" placeholder="회차/영상 제목 (예: 731화)" class="bg-white border border-indigo-200/80 rounded-lg px-2 py-1 text-[11px]">
+            <input type="text" id="mediaLogEpisode" placeholder="${totalEp > 0 ? '위 화수 선택 또는 직접 입력' : '회차/영상 제목 (예: 731화)'}" class="bg-white border border-indigo-200/80 rounded-lg px-2 py-1 text-[11px]">
           </div>
           <div class="space-y-1">
             <input type="url" id="mediaLogLinkUrl" oninput="onMediaQuickLogLinkInput(this.value)" placeholder="회차 영상 링크 (선택 · 유튜브 제목·썸네일 자동)" class="w-full bg-white border border-indigo-200/80 rounded-lg px-2 py-1 text-[11px]">
@@ -12557,6 +13165,7 @@ function openMediaViewModal(id) {
       </div>
     </div>
   `;
+  if (totalEp > 0) renderMediaQuickLogEpPicker();
   modalEl.classList.remove('hidden');
 }
 
@@ -12571,7 +13180,10 @@ async function addMediaEpisodeLog(mediaId) {
   if (idx === -1) return;
 
   const logDate = document.getElementById('mediaLogDate').value || currentDate;
-  const episode = document.getElementById('mediaLogEpisode').value.trim();
+  const typedEp = document.getElementById('mediaLogEpisode').value.trim();
+  const selectedEpText = formatSelectedEpisodeNumbers(window._mediaQuickLogSelectedEps);
+  const episode = typedEp || selectedEpText;
+  const epNums = parseMediaEpisodeNumbers(episode);
   const linkUrl = document.getElementById('mediaLogLinkUrl')?.value.trim() || '';
   let cover = document.getElementById('mediaLogCoverUrl')?.value.trim() || '';
   if (!cover && linkUrl) cover = extractYoutubeThumbnail(linkUrl);
@@ -12592,6 +13204,7 @@ async function addMediaEpisodeLog(mediaId) {
     id: logId,
     date: logDate,
     episode: episode || '감상',
+    epNums,
     timeRange,
     note,
     linkUrl,
@@ -12610,6 +13223,7 @@ async function addMediaEpisodeLog(mediaId) {
     items[idx].channel = window._mediaQuickLogLastAuthor;
   }
 
+  window._mediaQuickLogSelectedEps = [];
   saveMediaListToFirebase(items);
 
   await syncActivityAcrossApp({
