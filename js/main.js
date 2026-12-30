@@ -10154,11 +10154,12 @@ function openLiveThreadModal(ctx) {
             <span class="ml-auto text-[9px] text-stone-400">Enter 등록 · 시각 자동 기록</span>
           </div>
         ` : ''}
-        <div class="flex items-end gap-1.5">
-          <textarea id="liveThreadTextInput" rows="1" enterkeyhint="send" placeholder="지금 드는 생각이나 드립을 Enter로 바로 남겨보세요... 🔥" class="flex-1 bg-white border border-orange-200/90 rounded-xl px-3 py-2 text-xs text-stone-800 placeholder:text-stone-300 leading-relaxed resize-none focus:outline-none focus:border-orange-400 max-h-32 overflow-y-auto"></textarea>
+                <div class="flex items-end gap-1.5">
+          <textarea id="liveThreadTextInput" rows="1" enterkeyhint="send" placeholder="불판 댓글 입력 (Enter 등록) 🔥" class="flex-1 bg-white border border-orange-200/90 rounded-xl px-3 py-2 text-xs text-stone-800 placeholder:text-stone-300 leading-relaxed resize-none focus:outline-none focus:border-orange-400 max-h-32 overflow-y-auto"></textarea>
           <button type="button" onclick="addLiveThreadComment()" class="bg-orange-500 hover:bg-orange-600 text-white px-3 py-2 rounded-xl text-xs font-bold shadow-2xs shrink-0 transition">🔥 달기</button>
         </div>
-      </div>
+        <div id="liveThreadAutoLogNotice" class="hidden text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200/80 rounded-lg px-2.5 py-1 text-center">
+        </div>
 
       <!-- 전체 보기 / 해당 회차·기록만 토글 -->
       <div id="liveThreadFilterToggleWrap" class="hidden"></div>
@@ -10201,12 +10202,191 @@ function openLiveThreadModal(ctx) {
   setTimeout(() => document.getElementById('liveThreadTextInput')?.focus(), 40);
 }
 
+function showLiveThreadAutoNotice(msg) {
+  const el = document.getElementById('liveThreadAutoLogNotice');
+  if (!el || !msg) return;
+  el.innerText = msg;
+  el.classList.remove('hidden');
+  clearTimeout(window._ltAutoNoticeTimer);
+  window._ltAutoNoticeTimer = setTimeout(() => {
+    const cur = document.getElementById('liveThreadAutoLogNotice');
+    if (cur) cur.classList.add('hidden');
+  }, 2400);
+}
+
+function autoLinkLiveThreadToLog({ domain, itemId, date, tagKey, tagLabel, marker }) {
+  if (!db || !domain || !itemId || !date) return;
+
+  if (domain === 'media') {
+    const cleanLabel = String(tagLabel || '').trim();
+    if (!cleanLabel) return; // '전체' 탭에서는 애매한 '감상' 로그 자동 생성 안 함
+
+    const items = [...(window.mingleMediaList || [])];
+    const idx = items.findIndex(m => String(m.id) === String(itemId));
+    if (idx === -1) return;
+
+    const item = items[idx];
+    const logs = Array.isArray(item.logs) ? [...item.logs] : [];
+    const totalEp = parseInt(item.totalEpisodes, 10) || 0;
+    const targetNums = totalEp > 0 ? parseMediaEpisodeNumbers(cleanLabel) : [];
+
+    const alreadyLogged = logs.some(l => {
+      if (!l || l.date !== date) return false;
+      if (String(l.episode || '').trim() === cleanLabel) return true;
+      if (targetNums.length > 0) {
+        const lNums = parseMediaEpisodeNumbers(l.episode);
+        if (lNums.length > 0 && targetNums.every(n => lNums.includes(n))) return true;
+      }
+      return false;
+    });
+    if (alreadyLogged) return;
+
+    const logId = 'log_' + Date.now() + '_auto';
+    logs.unshift({
+      id: logId,
+      date,
+      episode: cleanLabel,
+      epNums: targetNums,
+      timeRange: '',
+      note: '',
+      linkUrl: '',
+      cover: ''
+    });
+
+    items[idx] = {
+      ...item,
+      logs,
+      status: item.status === 'wish' ? 'watching' : item.status
+    };
+    window._mlAutoRefreshMediaViewId = String(itemId);
+    saveMediaListToFirebase(items);
+
+    if (typeof syncActivityAcrossApp === 'function') {
+      syncActivityAcrossApp({
+        logId,
+        date,
+        category: 'media',
+        itemId: items[idx].id,
+        title: items[idx].title,
+        amount: cleanLabel,
+        note: '',
+        startTime: '',
+        endTime: ''
+      }).catch(console.error);
+    }
+    showLiveThreadAutoNotice(`✅ ${cleanLabel} 회차 기록 자동 추가됨`);
+    return;
+  }
+
+  if (domain === 'book') {
+    if (!window.mingleBooksLoaded) return;
+    if (tagKey) return; // 특정 과거 독서 기록에 댓글 달 때는 오늘 기록 새로 안 만듦
+
+    const books = [...getBooksMaster()];
+    const idx = books.findIndex(b => String(b.id) === String(itemId));
+    if (idx === -1) return;
+
+    const book = books[idx];
+    const history = Array.isArray(book.history) ? [...book.history] : [];
+    const alreadyLogged = history.some(l => l && l.date === date);
+    if (alreadyLogged) return;
+
+    const amount = String(marker || '').trim() || '독서';
+    const logId = 'log_' + Date.now() + '_auto';
+    history.unshift({
+      id: logId,
+      date,
+      amount,
+      timeRange: '',
+      note: ''
+    });
+
+    books[idx] = {
+      ...book,
+      history,
+      status: book.status === 'wish' ? 'reading' : book.status
+    };
+    window._mlAutoRefreshBookViewId = String(itemId);
+    saveBooksMaster(books);
+
+    if (typeof syncActivityAcrossApp === 'function') {
+      syncActivityAcrossApp({
+        logId,
+        date,
+        category: 'book',
+        itemId: books[idx].id,
+        title: books[idx].title,
+        amount,
+        note: '',
+        startTime: '',
+        endTime: ''
+      }).catch(console.error);
+    }
+    renderLiveThreadTagBar();
+    showLiveThreadAutoNotice(`✅ 오늘 독서 기록(${amount}) 자동 추가됨`);
+  }
+}
+
+function autoLinkLogToLiveThread({ domain, itemId, tagKey, tagLabel, date, text, fromLogId }) {
+  if (!db || !domain || !itemId) return;
+  const cleanText = String(text || '').trim();
+  if (!cleanText) return;
+
+  const { date: nowDate, time: nowTime, ts } = getMingleNowDateTime();
+  const docId = getLiveThreadDocId(domain, itemId, 'all');
+  const existing = getLiveThreadComments(domain, itemId, 'all');
+  if (fromLogId && existing.some(c => String(c.fromLogId || '') === String(fromLogId))) return;
+
+  const newComment = {
+    id: `lt_${ts}_${Math.floor(Math.random() * 1000)}`,
+    text: cleanText,
+    marker: '',
+    tagKey: String(tagKey || ''),
+    epLabel: String(tagLabel || ''),
+    date: date || nowDate,
+    time: nowTime,
+    createdAt: ts,
+    fromLogId: fromLogId ? String(fromLogId) : ''
+  };
+  const nextComments = [newComment, ...existing];
+  const nextDoc = {
+    domain,
+    itemId: String(itemId),
+    scopeKey: 'all',
+    updatedAt: ts,
+    comments: nextComments
+  };
+
+  window.mingleLiveThreadsCache[docId] = { id: docId, ...nextDoc };
+  if (domain === 'book' && typeof renderBookShelf === 'function') renderBookShelf();
+  if (domain === 'media' && typeof renderMediaShelf === 'function') renderMediaShelf();
+  syncLiveThreadCountsInOpenModals();
+  db.collection('mingle_live_threads').doc(docId).set(nextDoc, { merge: true }).catch(console.error);
+}
+
 function closeLiveThreadModal() {
   window.activeLiveThreadCtx = null;
   liveThreadEditingId = null;
   liveThreadShiftHeld = false;
   document.getElementById('modalLiveThread')?.classList.add('hidden');
   syncLiveThreadCountsInOpenModals();
+
+  if (window._mlAutoRefreshMediaViewId) {
+    const refreshId = window._mlAutoRefreshMediaViewId;
+    window._mlAutoRefreshMediaViewId = null;
+    const mModal = document.getElementById('modalMediaViewOnly');
+    if (mModal && !mModal.classList.contains('hidden') && typeof openMediaViewModal === 'function') {
+      openMediaViewModal(refreshId);
+    }
+  }
+  if (window._mlAutoRefreshBookViewId) {
+    const refreshId = window._mlAutoRefreshBookViewId;
+    window._mlAutoRefreshBookViewId = null;
+    const bModal = document.getElementById('modalBookViewOnly');
+    if (bModal && !bModal.classList.contains('hidden') && typeof openBookViewModal === 'function') {
+      openBookViewModal(refreshId);
+    }
+  }
 }
 
 function renderLiveThreadModalComments() {
@@ -10348,6 +10528,17 @@ function addLiveThreadComment() {
   if (ctx.domain === 'media' && typeof renderMediaShelf === 'function') renderMediaShelf();
 
   db.collection('mingle_live_threads').doc(docId).set(nextDoc, { merge: true }).catch(console.error);
+
+  // 🔄 불판 → 회차/독서 기록 자동 연동
+  autoLinkLiveThreadToLog({
+    domain: ctx.domain,
+    itemId: ctx.itemId,
+    date,
+    tagKey: ctx.selectedTag || '',
+    tagLabel: ctx.selectedTagLabel || '',
+    marker
+  });
+
   textEl?.focus();
 }
 
@@ -11091,7 +11282,8 @@ async function addBookReadingLog(bookId) {
 
   const timeRange = (startTime && endTime) ? `${startTime}~${endTime}` : '';
   const logId = 'log_' + Date.now();
-  const newLog = { id: logId, date: logDate, amount: amount || '독서', timeRange, note };
+  const finalAmount = amount || '독서';
+  const newLog = { id: logId, date: logDate, amount: finalAmount, timeRange, note };
 
   if (!Array.isArray(books[idx].history)) books[idx].history = [];
   books[idx].history.unshift(newLog);
@@ -11105,11 +11297,25 @@ async function addBookReadingLog(bookId) {
     category: 'book',
     itemId: books[idx].id,
     title: books[idx].title,
-    amount: amount || '독서',
+    amount: finalAmount,
     note,
     startTime,
     endTime
   });
+
+  // 🔄 독서 기록 메모 → 통합 불판 자동 추가
+  if (note && typeof autoLinkLogToLiveThread === 'function') {
+    const label = [finalAmount, logDate ? String(logDate).slice(5).replace('-', '.') : ''].filter(Boolean).join(' · ');
+    autoLinkLogToLiveThread({
+      domain: 'book',
+      itemId: String(books[idx].id),
+      tagKey: logId,
+      tagLabel: label,
+      date: logDate,
+      text: note,
+      fromLogId: logId
+    });
+  }
 
   openBookViewModal(bookId);
 }
@@ -13200,10 +13406,11 @@ async function addMediaEpisodeLog(mediaId) {
 
   const timeRange = (startTime && endTime) ? `${startTime}~${endTime}` : '';
   const logId = 'log_' + Date.now();
+  const finalEpisode = episode || '감상';
   const newLog = {
     id: logId,
     date: logDate,
-    episode: episode || '감상',
+    episode: finalEpisode,
     epNums,
     timeRange,
     note,
@@ -13232,11 +13439,24 @@ async function addMediaEpisodeLog(mediaId) {
     category: 'media',
     itemId: items[idx].id,
     title: items[idx].title,
-    amount: episode || '감상',
+    amount: finalEpisode,
     note,
     startTime,
     endTime
   });
+
+  // 🔄 회차 기록 메모 → 통합 불판 자동 추가
+  if (note && typeof autoLinkLogToLiveThread === 'function') {
+    autoLinkLogToLiveThread({
+      domain: 'media',
+      itemId: String(items[idx].id),
+      tagKey: episode ? finalEpisode : '',
+      tagLabel: episode ? finalEpisode : '',
+      date: logDate,
+      text: note,
+      fromLogId: logId
+    });
+  }
 
   openMediaViewModal(mediaId);
 }
