@@ -15247,7 +15247,26 @@ function buildRecapShelfImage(items, imgMap, colorMap, meta, spec) {
     byMonth[Math.min(11, Math.max(0, (mNum || 1) - 1))].push(b);
   });
 
-  const decoCycle = ['cat', 'fern', 'mug', 'stack', 'lamp'];
+  // 5종 소품 골고루 순환 (고양이 쏠림 방지)
+  const baseProps = ['cat', 'fern', 'mug', 'stack', 'lamp'];
+  let decoQueue = [];
+  const takeCubeProp = (allowCat = true) => {
+    if (decoQueue.length === 0) {
+      const rot = hashRecapSeed(meta.year) % baseProps.length;
+      decoQueue = [...baseProps.slice(rot), ...baseProps.slice(0, rot)];
+    }
+    if (!allowCat) {
+      let nonCatIdx = decoQueue.findIndex(k => k !== 'cat');
+      if (nonCatIdx === -1) {
+        const rot = hashRecapSeed(meta.year) % baseProps.length;
+        decoQueue = [...decoQueue, ...baseProps.slice(rot), ...baseProps.slice(0, rot)];
+        nonCatIdx = decoQueue.findIndex(k => k !== 'cat');
+      }
+      return decoQueue.splice(nonCatIdx, 1)[0];
+    }
+    return decoQueue.shift();
+  };
+
   const cellsToDraw = isYear
     ? Array.from({ length: 12 }, (_, mIdx) => ({ list: byMonth[mIdx], label: `${mIdx + 1}월`, seedIdx: mIdx }))
     : [{ list: items, label: `${meta.month}월`, seedIdx: (meta.month || 1) - 1 }];
@@ -15286,7 +15305,7 @@ function buildRecapShelfImage(items, imgMap, colorMap, meta, spec) {
 
     if (list.length === 0) {
       // 빈 달 칸: 가운데 아기자기한 소품 배치
-      const kind = decoCycle[(cellInfo.seedIdx + hashRecapSeed(meta.year)) % decoCycle.length];
+      const kind = takeCubeProp(true);
       const propScale = isYear ? Math.min(1.05, Math.min(cellW / 195, cellH / 215)) : 1.3;
       drawCubeDecoProp(ctx, kind, cx + cellW / 2, floorY, propScale);
     } else {
@@ -15325,10 +15344,10 @@ function buildRecapShelfImage(items, imgMap, colorMap, meta, spec) {
 
       if (hasMiniProp) {
         const freeRight = (cx + cellW - padX) - cursorX;
-        const propKind = freeRight >= 102 ? 'cat' : decoCycle[(cellInfo.seedIdx + 1) % decoCycle.length];
+        const propKind = takeCubeProp(freeRight >= 88);
         const propScale = propKind === 'cat'
-          ? Math.min(isYear ? 0.88 : 1.15, (freeRight - 6) / 96)
-          : Math.min(isYear ? 0.72 : 1.0, (freeRight - 6) / 76);
+          ? Math.min(isYear ? 0.92 : 1.15, (freeRight - 6) / 96)
+          : Math.min(isYear ? 0.9 : 1.05, (freeRight - 6) / 80);
         const propCenterX = cursorX + freeRight / 2;
         drawCubeDecoProp(ctx, propKind, propCenterX, floorY, propScale);
       }
