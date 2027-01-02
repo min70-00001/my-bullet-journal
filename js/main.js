@@ -13881,10 +13881,10 @@ function renderStatsSummaryModal() {
   let bodyHtml = '';
 
   if (currentStatsMode === 'year') {
-    headerTitle = isBook ? '📚 연간 독서 결산' : '📺 연간 감상 결산';
+        headerTitle = isBook ? '📚 연간 독서 결산' : '📺 연간 감상 결산';
     headerActionHtml = `
-      <button type="button" id="btnExportAnnualFeed" onclick="exportAnnualStatsImages()" class="${isBook ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200' : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-200'} border px-2 py-1 rounded-lg text-[10px] font-bold transition">
-        📸 피드 저장
+      <button type="button" id="btnExportAnnualFeed" onclick="openRecapStudioModal('year')" class="${isBook ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200' : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-200'} border px-2 py-1 rounded-lg text-[10px] font-bold transition">
+        📸 이미지 저장
       </button>
     `;
 
@@ -14044,6 +14044,11 @@ function renderStatsSummaryModal() {
     headerTitle = isBook
       ? `📖 ${mNum}월 완독 모아보기 (${monthItems.length}권)`
       : `🎬 ${mNum}월 감상 모아보기`;
+    headerActionHtml = `
+      <button type="button" onclick="openRecapStudioModal('month')" class="${isBook ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200' : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-200'} border px-2 py-1 rounded-lg text-[10px] font-bold transition">
+        📸 이미지 저장
+      </button>
+    `;
 
     bodyHtml = monthItems.length === 0 ? `
       <div class="bg-stone-50 rounded-xl p-8 text-center text-stone-400 text-xs border border-stone-200">
@@ -14135,21 +14140,90 @@ function renderStatsSummaryModal() {
     </div>
   `;
 }
-// 📸 인스타 피드용(4:5, 1080x1350) 연간 결산 다중 카드 이미지 생성기
+
+// 📸 결산 이미지 스튜디오 (연간·월별 · 4:5/9:16/1:1 · 5종 스타일 · 표지 대표색 자동 추출)
+const RECAP_FONT_BASE = 'Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
+const RECAP_RATIO_SPECS = {
+  '4:5': { key: '4:5', w: 1080, h: 1350, label: '4:5 피드' },
+  '9:16': { key: '9:16', w: 1080, h: 1920, label: '9:16 스토리' },
+  '1:1': { key: '1:1', w: 1080, h: 1080, label: '1:1 정사각' }
+};
+const RECAP_CAT_PASTELS = {
+  '소설·문학': '#88B39C',
+  '에세이·시': '#E5BE7B',
+  '인문·사회': '#D9999B',
+  '자기계발': '#89ADC9',
+  '경제·경영': '#A3B584',
+  '과학·IT': '#7FA9B2',
+  '만화·그래픽': '#B4A0CA',
+  '드라마': '#8E9AD8',
+  '영화': '#D89BA9',
+  '예능': '#E6C077',
+  '애니': '#7FB8A8',
+  '유튜브': '#DB8D89'
+};
+const RECAP_FALLBACK_PASTELS = ['#A3BEAA', '#E2C799', '#CFA0A4', '#97B1C8', '#B7A6CE', '#94B8B0', '#D9A78C', '#7F9FB2'];
+const RECAP_CHART_COLORS = ['#059669', '#EAB308', '#E17B8B', '#3B82F6', '#8B5CF6', '#94A3B8'];
+const RECAP_CHART_COLORS_MEDIA = ['#4F46E5', '#EC4899', '#F59E0B', '#0EA5E9', '#10B981', '#94A3B8'];
+
+window._annualGeneratedImages = [];
+window._recapImgCache = window._recapImgCache || {};
+window._recapColorCache = window._recapColorCache || {};
+window._recapStudioState = window._recapStudioState || {
+  domain: 'book',
+  scope: 'year',
+  year: '',
+  month: 1,
+  ratio: '4:5',
+  styles: { card: true, bar: true, shelf: true, collage: true, poster: true }
+};
+
+function escapeRecapHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function hashRecapSeed(str) {
+  const s = String(str || 'mingle');
+  let h = 0;
+  for (let i = 0; i < s.length; i++) {
+    h = ((h << 5) - h + s.charCodeAt(i)) | 0;
+  }
+  return Math.abs(h);
+}
+
 function loadCorsSafeImageForCanvas(url) {
   return new Promise(resolve => {
     if (!url) {
       resolve(null);
       return;
     }
+    if (window._recapImgCache[url]) {
+      resolve(window._recapImgCache[url]);
+      return;
+    }
+    const saveAndResolve = (img) => {
+      if (img && img.naturalWidth > 0) {
+        window._recapImgCache[url] = img;
+        resolve(img);
+      } else {
+        resolve(null);
+      }
+    };
+    const isDataUrl = String(url).startsWith('data:');
+    const origForProxy = (typeof unwrapProxyUrl === 'function') ? unwrapProxyUrl(url) : url;
+
     const tryLoad = (src, isProxy) => {
       const img = new Image();
-      img.crossOrigin = 'anonymous';
+      if (!isDataUrl) img.crossOrigin = 'anonymous';
       const timer = setTimeout(() => {
         img.onload = null;
         img.onerror = null;
-        if (!isProxy) {
-          tryLoad(`https://wsrv.nl/?url=${encodeURIComponent(url)}&w=500&output=jpg`, true);
+        if (!isProxy && !isDataUrl) {
+          tryLoad(`https://wsrv.nl/?url=${encodeURIComponent(origForProxy)}&w=600&output=jpg`, true);
         } else {
           resolve(null);
         }
@@ -14157,12 +14231,12 @@ function loadCorsSafeImageForCanvas(url) {
 
       img.onload = () => {
         clearTimeout(timer);
-        resolve(img);
+        saveAndResolve(img);
       };
       img.onerror = () => {
         clearTimeout(timer);
-        if (!isProxy) {
-          tryLoad(`https://wsrv.nl/?url=${encodeURIComponent(url)}&w=500&output=jpg`, true);
+        if (!isProxy && !isDataUrl) {
+          tryLoad(`https://wsrv.nl/?url=${encodeURIComponent(origForProxy)}&w=600&output=jpg`, true);
         } else {
           resolve(null);
         }
@@ -14173,22 +14247,117 @@ function loadCorsSafeImageForCanvas(url) {
   });
 }
 
+function hexToRgbTuple(hex) {
+  const clean = String(hex || '#94A3B8').replace('#', '');
+  const full = clean.length === 3
+    ? clean[0] + clean[0] + clean[1] + clean[1] + clean[2] + clean[2]
+    : clean.padEnd(6, '0').slice(0, 6);
+  const num = parseInt(full, 16);
+  return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
+}
+
+function rgbToHex(r, g, b) {
+  const clamp = v => Math.max(0, Math.min(255, Math.round(v)));
+  return '#' + [clamp(r), clamp(g), clamp(b)].map(v => v.toString(16).padStart(2, '0')).join('');
+}
+
+function mixHex(hexA, hexB, ratioB) {
+  const [r1, g1, b1] = hexToRgbTuple(hexA);
+  const [r2, g2, b2] = hexToRgbTuple(hexB);
+  const t = Math.max(0, Math.min(1, ratioB));
+  return rgbToHex(r1 + (r2 - r1) * t, g1 + (g2 - g1) * t, b1 + (b2 - b1) * t);
+}
+
+function getRecapContrastText(hex) {
+  const [r, g, b] = hexToRgbTuple(hex);
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return lum < 0.56 ? '#FAF8F5' : '#292524';
+}
+
+function getRecapItemFallbackColor(item, idx = 0) {
+  const cat = item && item.category;
+  if (cat && RECAP_CAT_PASTELS[cat]) return RECAP_CAT_PASTELS[cat];
+  const h = hashRecapSeed((item && (item.id || item.title)) || idx);
+  return RECAP_FALLBACK_PASTELS[h % RECAP_FALLBACK_PASTELS.length];
+}
+
+function extractDominantColorFromImage(img, urlKey, fallbackHex) {
+  if (urlKey && window._recapColorCache[urlKey]) return window._recapColorCache[urlKey];
+  if (!img || !img.naturalWidth) return fallbackHex;
+  try {
+    const c = document.createElement('canvas');
+    const S = 24;
+    c.width = S;
+    c.height = S;
+    const tctx = c.getContext('2d');
+    tctx.drawImage(img, 0, 0, S, S);
+    const data = tctx.getImageData(0, 0, S, S).data;
+    const buckets = {};
+    let bestKey = '';
+    let bestScore = -1;
+    let sumR = 0, sumG = 0, sumB = 0, cnt = 0;
+
+    for (let i = 0; i < data.length; i += 4) {
+      const r = data[i], g = data[i + 1], b = data[i + 2], a = data[i + 3];
+      if (a < 180) continue;
+      sumR += r; sumG += g; sumB += b; cnt++;
+      if (r > 238 && g > 238 && b > 238) continue;
+      if (r < 22 && g < 22 && b < 22) continue;
+
+      const max = Math.max(r, g, b);
+      const min = Math.min(r, g, b);
+      const sat = max === 0 ? 0 : (max - min) / max;
+      const qr = Math.round(r / 24) * 24;
+      const qg = Math.round(g / 24) * 24;
+      const qb = Math.round(b / 24) * 24;
+      const key = `${qr},${qg},${qb}`;
+      const weight = 1 + sat * 2.2;
+      if (!buckets[key]) buckets[key] = { score: 0, r: 0, g: 0, b: 0, n: 0 };
+      buckets[key].score += weight;
+      buckets[key].r += r;
+      buckets[key].g += g;
+      buckets[key].b += b;
+      buckets[key].n += 1;
+      if (buckets[key].score > bestScore) {
+        bestScore = buckets[key].score;
+        bestKey = key;
+      }
+    }
+
+    let hex = fallbackHex;
+    if (bestKey && buckets[bestKey].n > 0) {
+      const bk = buckets[bestKey];
+      hex = rgbToHex(bk.r / bk.n, bk.g / bk.n, bk.b / bk.n);
+    } else if (cnt > 0) {
+      const avgLum = (sumR + sumG + sumB) / (cnt * 3);
+      hex = avgLum > 200 ? '#E8E2D8' : '#44403C';
+    }
+    const harmonized = mixHex(hex, '#FAF8F5', 0.12);
+    if (urlKey) window._recapColorCache[urlKey] = harmonized;
+    return harmonized;
+  } catch (e) {
+    return fallbackHex;
+  }
+}
+
 function drawRoundedRectCanvas(ctx, x, y, w, h, r) {
+  const rad = Math.max(0, Math.min(r, w / 2, h / 2));
   ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + w - r, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-  ctx.lineTo(x + w, y + h - r);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  ctx.lineTo(x + r, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.moveTo(x + rad, y);
+  ctx.lineTo(x + w - rad, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+  ctx.lineTo(x + w, y + h - rad);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+  ctx.lineTo(x + rad, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+  ctx.lineTo(x, y + rad);
+  ctx.quadraticCurveTo(x, y, x + rad, y);
   ctx.closePath();
 }
 
 function fitTextCanvas(ctx, text, maxWidth) {
   const str = String(text || '');
+  if (maxWidth <= 0) return '';
   if (ctx.measureText(str).width <= maxWidth) return str;
   let trimmed = str;
   while (trimmed.length > 0 && ctx.measureText(trimmed + '…').width > maxWidth) {
@@ -14197,8 +14366,1099 @@ function fitTextCanvas(ctx, text, maxWidth) {
   return trimmed + '…';
 }
 
-window._annualGeneratedImages = [];
+function drawRecapCoverFit(ctx, img, item, x, y, w, h, radius, mode = 'contain', colorHex = '') {
+  ctx.save();
+  drawRoundedRectCanvas(ctx, x, y, w, h, radius);
+  ctx.clip();
 
+  const bgFallback = colorHex || getRecapItemFallbackColor(item, 0);
+  if (img && img.naturalWidth > 0) {
+    if (mode === 'cover') {
+      const scale = Math.max(w / img.naturalWidth, h / img.naturalHeight);
+      const dw = img.naturalWidth * scale;
+      const dh = img.naturalHeight * scale;
+      ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+    } else {
+      ctx.fillStyle = mixHex(bgFallback, '#F5F5F4', 0.72);
+      ctx.fillRect(x, y, w, h);
+      const scale = Math.min(w / img.naturalWidth, h / img.naturalHeight);
+      const dw = img.naturalWidth * scale;
+      const dh = img.naturalHeight * scale;
+      ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+    }
+  } else {
+    ctx.fillStyle = bgFallback;
+    ctx.fillRect(x, y, w, h);
+    const txtCol = getRecapContrastText(bgFallback);
+    ctx.fillStyle = txtCol;
+    const fSize = Math.max(10, Math.min(20, Math.round(w * 0.12)));
+    ctx.font = `800 ${fSize}px ${RECAP_FONT_BASE}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const label = w < 64 ? String(item.title || '').slice(0, 2) : fitTextCanvas(ctx, item.title || '', w - 16);
+    ctx.fillText(label, x + w / 2, y + h / 2 - (h > 90 ? fSize * 0.45 : 0));
+    if (h > 90 && w >= 90) {
+      const sub = item.author || item.platform || '';
+      if (sub) {
+        ctx.globalAlpha = 0.75;
+        ctx.font = `600 ${Math.max(10, fSize - 4)}px ${RECAP_FONT_BASE}`;
+        ctx.fillText(fitTextCanvas(ctx, sub, w - 16), x + w / 2, y + h / 2 + fSize * 0.85);
+        ctx.globalAlpha = 1;
+      }
+    }
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+  }
+  ctx.restore();
+}
+
+function getRecapFrame(W, H) {
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#FAF8F5';
+  ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = '#E7E5E4';
+  ctx.lineWidth = 3;
+  drawRoundedRectCanvas(ctx, 24, 24, W - 48, H - 48, 34);
+  ctx.stroke();
+  return { canvas, ctx };
+}
+
+function drawRecapFooter(ctx, W, H, rightText = '') {
+  ctx.fillStyle = '#A8A29E';
+  ctx.font = `600 17px ${RECAP_FONT_BASE}`;
+  ctx.textAlign = 'left';
+  ctx.fillText('밍글로그 · Mingle Log', 56, H - 44);
+  if (rightText) {
+    ctx.textAlign = 'right';
+    ctx.fillText(rightText, W - 56, H - 44);
+    ctx.textAlign = 'left';
+  }
+}
+
+function getRecapTheme(domain) {
+  const isBook = domain === 'book';
+  return {
+    isBook,
+    unit: isBook ? '권' : '편',
+    accentMain: isBook ? '#059669' : '#4F46E5',
+    accentSoft: isBook ? '#ECFDF5' : '#EEF2FF',
+    accentBorder: isBook ? '#A7F3D0' : '#C7D2FE',
+    chartColors: isBook ? RECAP_CHART_COLORS : RECAP_CHART_COLORS_MEDIA,
+    btnClass: isBook ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-indigo-600 hover:bg-indigo-700'
+  };
+}
+
+function getRecapAvailableYears(domain) {
+  const isBook = domain === 'book';
+  const rawList = isBook ? getBooksMaster() : (window.mingleMediaList || []);
+  const thisYear = currentDate.slice(0, 4);
+  const yearSet = new Set([thisYear]);
+  rawList.forEach(item => {
+    if (isBook) {
+      if (item.status === 'completed' && item.endDate && String(item.endDate).length >= 4) {
+        yearSet.add(String(item.endDate).slice(0, 4));
+      }
+    } else {
+      if (item.endDate && String(item.endDate).length >= 4) yearSet.add(String(item.endDate).slice(0, 4));
+      if (item.startDate && String(item.startDate).length >= 4) yearSet.add(String(item.startDate).slice(0, 4));
+      (Array.isArray(item.logs) ? item.logs : []).forEach(l => {
+        if (l && l.date && String(l.date).length >= 4) yearSet.add(String(l.date).slice(0, 4));
+      });
+    }
+  });
+  return Array.from(yearSet).sort((a, b) => b.localeCompare(a));
+}
+
+function getRecapItemDateInScope(item, scope, ymStr, isBook) {
+  if (isBook) return String(item.endDate || '');
+  if (scope === 'month') {
+    const matchLog = (Array.isArray(item.logs) ? item.logs : []).find(l => l && l.date && String(l.date).startsWith(ymStr));
+    if (matchLog && matchLog.date) return String(matchLog.date);
+    if (item.endDate && String(item.endDate).startsWith(ymStr)) return String(item.endDate);
+    if (item.startDate && String(item.startDate).startsWith(ymStr)) return String(item.startDate);
+  }
+  return String(item.endDate || item.startDate || '');
+}
+
+function getRecapItems(domain, scope, year, month) {
+  const isBook = domain === 'book';
+  const rawList = isBook ? getBooksMaster() : (window.mingleMediaList || []);
+  const yStr = String(year || currentDate.slice(0, 4));
+  const ymStr = `${yStr}-${String(month || 1).padStart(2, '0')}`;
+
+  return rawList.filter(item => {
+    if (isBook) {
+      if (item.status !== 'completed') return false;
+      const prefix = scope === 'month' ? ymStr : yStr;
+      return Boolean(item.endDate && String(item.endDate).startsWith(prefix));
+    }
+    if (scope === 'year') {
+      if (item.status !== 'completed') return false;
+      const ref = item.endDate || item.startDate || '';
+      return String(ref).startsWith(yStr);
+    }
+    const logsArr = Array.isArray(item.logs) ? item.logs : [];
+    const hasLog = logsArr.some(l => l && l.date && String(l.date).startsWith(ymStr));
+    const dateMatch = item.status !== 'wish' && (
+      (item.endDate && String(item.endDate).startsWith(ymStr)) ||
+      (item.startDate && String(item.startDate).startsWith(ymStr))
+    );
+    return hasLog || dateMatch;
+  }).sort((a, b) => {
+    const da = getRecapItemDateInScope(a, scope, ymStr, isBook);
+    const dbDate = getRecapItemDateInScope(b, scope, ymStr, isBook);
+    return da.localeCompare(dbDate);
+  });
+}
+
+function getRecapSummaryData(items, meta) {
+  const theme = getRecapTheme(meta.domain);
+  const totalCount = items.length;
+  const totalPages = theme.isBook
+    ? items.reduce((s, b) => s + (parseInt(b.totalPage, 10) || 0), 0)
+    : 0;
+  const rated = items.filter(i => parseFloat(i.rating) > 0);
+  const avgStar = rated.length > 0
+    ? (rated.reduce((s, c) => s + parseFloat(c.rating), 0) / rated.length).toFixed(1)
+    : '0.0';
+  const verb = theme.isBook ? '완독' : (meta.scope === 'year' ? '완주' : '감상');
+  const titleMain = meta.scope === 'month'
+    ? `${meta.year}년 ${meta.month}월 ${theme.isBook ? '독서' : '감상'} 결산`
+    : `${meta.year}년 ${theme.isBook ? '독서' : '감상'} 결산`;
+  const eyebrow = meta.scope === 'month'
+    ? `MINGLE LOG · ${meta.year}.${String(meta.month).padStart(2, '0')} ${theme.isBook ? 'READING' : 'MEDIA'} RECAP`
+    : `MINGLE LOG · ${meta.year} ${theme.isBook ? 'READING' : 'MEDIA'} RECAP`;
+  const pillText = theme.isBook
+    ? `총 ${totalCount}권 ${verb}${totalPages > 0 ? `  ·  ${totalPages.toLocaleString()}p` : ''}  ·  평균 ★ ${avgStar}`
+    : `총 ${totalCount}편 ${verb}  ·  평균 ★ ${avgStar}`;
+  const filePrefix = meta.scope === 'month'
+    ? `${meta.year}_${String(meta.month).padStart(2, '0')}_${theme.isBook ? '독서결산' : '감상결산'}`
+    : `${meta.year}_${theme.isBook ? '독서결산' : '감상결산'}`;
+
+  return { totalCount, totalPages, avgStar, verb, titleMain, eyebrow, pillText, filePrefix, theme };
+}
+
+function drawRecapCenteredHeader(ctx, W, summary, topY, compact = false) {
+  const { eyebrow, titleMain, pillText, theme } = summary;
+  ctx.textAlign = 'center';
+  ctx.fillStyle = theme.accentMain;
+  ctx.font = `700 ${compact ? 18 : 21}px ${RECAP_FONT_BASE}`;
+  ctx.fillText(eyebrow, W / 2, topY);
+
+  ctx.fillStyle = '#1C1917';
+  ctx.font = `800 ${compact ? 42 : 50}px ${RECAP_FONT_BASE}`;
+  ctx.fillText(titleMain, W / 2, topY + (compact ? 48 : 58));
+
+  const pillY = topY + (compact ? 66 : 80);
+  const pillH = compact ? 46 : 56;
+  ctx.font = `700 ${compact ? 21 : 24}px ${RECAP_FONT_BASE}`;
+  const pillW = Math.min(W - 112, ctx.measureText(pillText).width + 64);
+  const pillX = (W - pillW) / 2;
+
+  ctx.fillStyle = '#FFFFFF';
+  drawRoundedRectCanvas(ctx, pillX, pillY, pillW, pillH, pillH / 2);
+  ctx.fill();
+  ctx.strokeStyle = theme.accentBorder;
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  ctx.fillStyle = '#292524';
+  ctx.fillText(pillText, W / 2, pillY + pillH / 2 + (compact ? 7 : 8));
+  ctx.textAlign = 'left';
+  return pillY + pillH;
+}
+
+// ── ① 월별 카드형 (3줄 압축, 빈 줄 다음 달 이어 채우기) ──
+function buildRecapCardPages(items, imgMap, colorMap, meta, spec) {
+  const summary = getRecapSummaryData(items, meta);
+  const { theme } = summary;
+  const { w: W, h: H } = spec;
+  const ymStr = `${meta.year}-${String(meta.month).padStart(2, '0')}`;
+
+  const byMonth = {};
+  items.forEach(item => {
+    const refDate = getRecapItemDateInScope(item, meta.scope, ymStr, theme.isBook);
+    const mKey = refDate.length >= 7 ? refDate.slice(5, 7) : '99';
+    if (!byMonth[mKey]) byMonth[mKey] = [];
+    byMonth[mKey].push(item);
+  });
+  const monthKeys = Object.keys(byMonth).sort((a, b) => a.localeCompare(b));
+
+  const PAD_X = 56;
+  const GAP_X = 20;
+  const CARD_W = Math.floor((W - PAD_X * 2 - GAP_X * 2) / 3);
+  const isSquare = spec.key === '1:1';
+  const isTall = spec.key === '9:16';
+
+  const CARD_H = isSquare ? 228 : (isTall ? 296 : 276);
+  const IMG_PAD = isSquare ? 9 : 12;
+  const IMG_H = isSquare ? 150 : (isTall ? 206 : 188);
+  const GAP_Y = isSquare ? 12 : (isTall ? 16 : 14);
+  const MONTH_HDR_H = isSquare ? 36 : 42;
+  const HDR_GAP = isSquare ? 8 : 10;
+  const MONTH_END_GAP = isSquare ? 8 : 10;
+  const MAX_Y = H - 72;
+
+  const firstStartY = isSquare ? 198 : (isTall ? 256 : 230);
+  const nextStartY = isSquare ? 110 : 122;
+
+  const pages = [];
+  let currentPage = { isFirst: true, blocks: [] };
+  let cursorY = firstStartY;
+
+  monthKeys.forEach(mKey => {
+    const list = byMonth[mKey];
+    const mLabel = mKey === '99' ? '날짜 미지정' : `${parseInt(mKey, 10)}월`;
+
+    if (cursorY + MONTH_HDR_H + HDR_GAP + CARD_H > MAX_Y && currentPage.blocks.length > 0) {
+      pages.push(currentPage);
+      currentPage = { isFirst: false, blocks: [] };
+      cursorY = nextStartY;
+    }
+
+    currentPage.blocks.push({ type: 'monthHeader', y: cursorY, label: mLabel, countText: `${list.length}${theme.unit}` });
+    cursorY += MONTH_HDR_H + HDR_GAP;
+
+    for (let i = 0; i < list.length; i += 3) {
+      if (cursorY + CARD_H > MAX_Y && currentPage.blocks.length > 0) {
+        pages.push(currentPage);
+        currentPage = { isFirst: false, blocks: [] };
+        cursorY = nextStartY;
+      }
+      currentPage.blocks.push({ type: 'row', y: cursorY, items: list.slice(i, i + 3) });
+      cursorY += CARD_H + GAP_Y;
+    }
+    cursorY += MONTH_END_GAP;
+  });
+  if (currentPage.blocks.length > 0) pages.push(currentPage);
+
+  return pages.map((page, pIdx) => {
+    const { canvas, ctx } = getRecapFrame(W, H);
+
+    if (page.isFirst) {
+      ctx.fillStyle = theme.accentMain;
+      ctx.font = `700 ${isSquare ? 17 : 20}px ${RECAP_FONT_BASE}`;
+      ctx.fillText(summary.eyebrow, PAD_X, isSquare ? 68 : 78);
+
+      ctx.fillStyle = '#1C1917';
+      ctx.font = `800 ${isSquare ? 38 : 44}px ${RECAP_FONT_BASE}`;
+      ctx.fillText(summary.titleMain, PAD_X, isSquare ? 114 : 130);
+
+      const pillY = isSquare ? 132 : 150;
+      const pillH = isSquare ? 46 : 56;
+      ctx.fillStyle = '#FFFFFF';
+      drawRoundedRectCanvas(ctx, PAD_X, pillY, W - PAD_X * 2, pillH, 18);
+      ctx.fill();
+      ctx.strokeStyle = theme.accentBorder;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.fillStyle = '#292524';
+      ctx.font = `700 ${isSquare ? 20 : 23}px ${RECAP_FONT_BASE}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(summary.pillText, W / 2, pillY + pillH / 2 + 7);
+      ctx.textAlign = 'left';
+    } else {
+      ctx.fillStyle = '#78716C';
+      ctx.font = `700 21px ${RECAP_FONT_BASE}`;
+      ctx.fillText(`${summary.titleMain} (${pIdx + 1}/${pages.length})`, PAD_X, isSquare ? 78 : 88);
+      ctx.strokeStyle = '#E7E5E4';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(PAD_X, isSquare ? 94 : 104);
+      ctx.lineTo(W - PAD_X, isSquare ? 94 : 104);
+      ctx.stroke();
+    }
+
+    page.blocks.forEach(block => {
+      if (block.type === 'monthHeader') {
+        ctx.fillStyle = '#F5F5F4';
+        drawRoundedRectCanvas(ctx, PAD_X, block.y, W - PAD_X * 2, MONTH_HDR_H, 12);
+        ctx.fill();
+
+        ctx.fillStyle = '#292524';
+        ctx.font = `800 ${isSquare ? 19 : 21}px ${RECAP_FONT_BASE}`;
+        ctx.fillText(block.label, PAD_X + 16, block.y + MONTH_HDR_H / 2 + 7);
+
+        ctx.font = `700 ${isSquare ? 16 : 18}px ${RECAP_FONT_BASE}`;
+        const bw = ctx.measureText(block.countText).width + 26;
+        const bx = W - PAD_X - bw - 10;
+        ctx.fillStyle = theme.accentSoft;
+        drawRoundedRectCanvas(ctx, bx, block.y + (MONTH_HDR_H - 26) / 2, bw, 26, 13);
+        ctx.fill();
+        ctx.strokeStyle = theme.accentBorder;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        ctx.fillStyle = theme.accentMain;
+        ctx.textAlign = 'center';
+        ctx.fillText(block.countText, bx + bw / 2, block.y + MONTH_HDR_H / 2 + 6);
+        ctx.textAlign = 'left';
+      } else {
+        block.items.forEach((item, colIdx) => {
+          const cx = PAD_X + colIdx * (CARD_W + GAP_X);
+          const cy = block.y;
+
+          ctx.fillStyle = '#FFFFFF';
+          drawRoundedRectCanvas(ctx, cx, cy, CARD_W, CARD_H, 16);
+          ctx.fill();
+          ctx.strokeStyle = '#E7E5E4';
+          ctx.lineWidth = 1.8;
+          ctx.stroke();
+
+          drawRecapCoverFit(ctx, imgMap[item.id], item, cx + IMG_PAD, cy + IMG_PAD, CARD_W - IMG_PAD * 2, IMG_H, 11, 'contain', colorMap[item.id]);
+
+          ctx.fillStyle = '#1C1917';
+          ctx.font = `700 ${isSquare ? 16 : 18}px ${RECAP_FONT_BASE}`;
+          ctx.fillText(fitTextCanvas(ctx, item.title, CARD_W - 24), cx + 12, cy + IMG_PAD + IMG_H + (isSquare ? 25 : 29));
+
+          const rVal = parseFloat(item.rating) || 0;
+          const subLeft = rVal > 0 ? `★ ${rVal.toFixed(1)}` : (theme.isBook ? (item.author || '') : (item.category || ''));
+          ctx.fillStyle = rVal > 0 ? '#D97706' : '#78716C';
+          ctx.font = `700 ${isSquare ? 14 : 15}px ${RECAP_FONT_BASE}`;
+          ctx.fillText(fitTextCanvas(ctx, subLeft, CARD_W - 86), cx + 12, cy + CARD_H - (isSquare ? 14 : 17));
+
+          const refDate = getRecapItemDateInScope(item, meta.scope, ymStr, theme.isBook);
+          const dateShort = refDate.length >= 10 ? refDate.slice(5).replace('-', '.') : '';
+          if (dateShort) {
+            ctx.fillStyle = '#A8A29E';
+            ctx.font = `600 ${isSquare ? 13 : 14}px ${RECAP_FONT_BASE}`;
+            ctx.textAlign = 'right';
+            ctx.fillText(dateShort, cx + CARD_W - 12, cy + CARD_H - (isSquare ? 14 : 17));
+            ctx.textAlign = 'left';
+          }
+        });
+      }
+    });
+
+    drawRecapFooter(ctx, W, H, pages.length > 1 ? `${pIdx + 1} / ${pages.length}` : '');
+    const suffix = pages.length > 1 ? `_${pIdx + 1}` : '';
+    return {
+      styleKey: 'card',
+      label: pages.length > 1 ? `월별 카드형 (${pIdx + 1}/${pages.length})` : '월별 카드형 (3줄)',
+      dataUrl: canvas.toDataURL('image/png'),
+      fileName: `${summary.filePrefix}_카드형${suffix}.png`
+    };
+  });
+}
+
+// ── ② 표지 막대형 (리더스식: 연간 1~12월 / 월별 1~5주) ──
+function buildRecapBarImage(items, imgMap, colorMap, meta, spec) {
+  const summary = getRecapSummaryData(items, meta);
+  const { theme } = summary;
+  const { w: W, h: H } = spec;
+  const { canvas, ctx } = getRecapFrame(W, H);
+  const isSquare = spec.key === '1:1';
+  const isTall = spec.key === '9:16';
+  const ymStr = `${meta.year}-${String(meta.month).padStart(2, '0')}`;
+
+  const headerBottom = drawRecapCenteredHeader(ctx, W, summary, isSquare ? 78 : (isTall ? 116 : 94), isSquare);
+
+  const isYear = meta.scope === 'year';
+  const colCount = isYear ? 12 : 5;
+  const cols = Array.from({ length: colCount }, () => []);
+  items.forEach(item => {
+    const dStr = getRecapItemDateInScope(item, meta.scope, ymStr, theme.isBook);
+    if (isYear) {
+      const mNum = dStr.length >= 7 ? parseInt(dStr.slice(5, 7), 10) : 1;
+      cols[Math.min(11, Math.max(0, (mNum || 1) - 1))].push(item);
+    } else {
+      const dayNum = dStr.length >= 10 ? parseInt(dStr.slice(8, 10), 10) : 1;
+      const wIdx = Math.min(4, Math.max(0, Math.ceil((dayNum || 1) / 7) - 1));
+      cols[wIdx].push(item);
+    }
+  });
+
+  const PAD_X = isYear ? 52 : 64;
+  const colGap = isYear ? 8 : 24;
+  const colW = Math.floor((W - PAD_X * 2 - (colCount - 1) * colGap) / colCount);
+  const baseY = H - (isSquare ? 102 : 120);
+  const topLimit = headerBottom + (isSquare ? 56 : (isTall ? 88 : 68));
+  const maxBarH = Math.max(120, baseY - topLimit - 42);
+  const maxCount = Math.max(1, ...cols.map(c => c.length));
+
+  const idealCoverH = isYear
+    ? Math.round(colW * (theme.isBook ? 1.38 : 1.28))
+    : Math.min(isSquare ? 190 : 250, Math.round(colW * (theme.isBook ? 1.32 : 1.15)));
+  let coverGap = isYear ? 6 : 10;
+  let coverH = idealCoverH;
+  if (maxCount * (coverH + coverGap) > maxBarH) {
+    coverGap = Math.max(3, Math.min(coverGap, 5));
+    coverH = Math.max(16, Math.floor((maxBarH - (maxCount - 1) * coverGap) / maxCount));
+  }
+
+  // 기준선
+  ctx.strokeStyle = '#D6D3D1';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(PAD_X - 8, baseY + 6);
+  ctx.lineTo(W - PAD_X + 8, baseY + 6);
+  ctx.stroke();
+
+  cols.forEach((colItems, cIdx) => {
+    const cx = PAD_X + cIdx * (colW + colGap);
+    colItems.forEach((item, rIdx) => {
+      const cy = baseY - (rIdx + 1) * coverH - rIdx * coverGap;
+      drawRecapCoverFit(ctx, imgMap[item.id], item, cx, cy, colW, coverH, isYear ? 7 : 12, 'cover', colorMap[item.id]);
+      ctx.strokeStyle = 'rgba(0,0,0,0.08)';
+      ctx.lineWidth = 1;
+      drawRoundedRectCanvas(ctx, cx, cy, colW, coverH, isYear ? 7 : 12);
+      ctx.stroke();
+    });
+
+    if (colItems.length > 0) {
+      const topY = baseY - colItems.length * coverH - (colItems.length - 1) * coverGap;
+      ctx.fillStyle = '#1C1917';
+      ctx.font = `800 ${isYear ? 21 : 25}px ${RECAP_FONT_BASE}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(String(colItems.length), cx + colW / 2, topY - 12);
+    }
+
+    ctx.fillStyle = '#57534E';
+    ctx.font = `700 ${isYear ? 20 : 22}px ${RECAP_FONT_BASE}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(isYear ? `${cIdx + 1}` : `${cIdx + 1}주`, cx + colW / 2, baseY + 38);
+  });
+  ctx.textAlign = 'left';
+
+  drawRecapFooter(ctx, W, H, '');
+  return {
+    styleKey: 'bar',
+    label: isYear ? '표지 막대형 (리더스식)' : '주차별 표지 막대형',
+    dataUrl: canvas.toDataURL('image/png'),
+    fileName: `${summary.filePrefix}_막대형.png`
+  };
+}
+
+// ── ③ 감성 책장형 (책꽂힘식: 책등 대표색 자동 추출 · 쪽수 비례 두께 · 고양이 & 화분) ──
+function drawShelfDecoCatAndFern(ctx, x, shelfTopY) {
+  ctx.save();
+  // 화분 & 고사리
+  const potX = x + 98;
+  const potW = 42;
+  const potH = 34;
+  ctx.strokeStyle = '#5F8D6A';
+  ctx.lineWidth = 4;
+  ctx.lineCap = 'round';
+  const stems = [
+    [-6, -34, -22, -52],
+    [0, -40, -10, -70],
+    [6, -42, 8, -74],
+    [12, -34, 28, -56],
+    [16, -24, 34, -36]
+  ];
+  stems.forEach(([x1, y1, x2, y2]) => {
+    ctx.beginPath();
+    ctx.moveTo(potX + 21, shelfTopY - potH + 4);
+    ctx.quadraticCurveTo(potX + 21 + x1, shelfTopY - potH + y1, potX + 21 + x2, shelfTopY - potH + y2);
+    ctx.stroke();
+    ctx.fillStyle = '#73A67C';
+    ctx.beginPath();
+    ctx.arc(potX + 21 + x2, shelfTopY - potH + y2, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  ctx.fillStyle = '#E6DFD3';
+  drawRoundedRectCanvas(ctx, potX, shelfTopY - potH, potW, potH, 6);
+  ctx.fill();
+  ctx.strokeStyle = '#C9BFB0';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // 잠든 삼색 고양이
+  const cx = x + 44;
+  const cy = shelfTopY;
+  ctx.fillStyle = '#F7F1E7';
+  ctx.strokeStyle = '#8C7A68';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy - 13, 27, 13, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  // 삼색 포인트 무늬
+  ctx.fillStyle = '#D99B66';
+  ctx.beginPath();
+  ctx.ellipse(cx + 8, cy - 18, 9, 6, 0.3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#57534E';
+  ctx.beginPath();
+  ctx.ellipse(cx + 18, cy - 11, 6, 5, -0.2, 0, Math.PI * 2);
+  ctx.fill();
+  // 머리 & 귀
+  ctx.fillStyle = '#F7F1E7';
+  ctx.beginPath();
+  ctx.arc(cx - 19, cy - 15, 11.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(cx - 26, cy - 24);
+  ctx.lineTo(cx - 28, cy - 33);
+  ctx.lineTo(cx - 19, cy - 26);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(cx - 16, cy - 26);
+  ctx.lineTo(cx - 10, cy - 33);
+  ctx.lineTo(cx - 9, cy - 23);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // 감은 눈
+  ctx.strokeStyle = '#57534E';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.arc(cx - 22, cy - 14, 2.5, 0.1 * Math.PI, 0.9 * Math.PI);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(cx - 14, cy - 14, 2.5, 0.1 * Math.PI, 0.9 * Math.PI);
+  ctx.stroke();
+  // 꼬리
+  ctx.strokeStyle = '#8C7A68';
+  ctx.lineWidth = 5;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(cx + 24, cy - 8);
+  ctx.quadraticCurveTo(cx + 38, cy - 6, cx + 34, cy - 18);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function buildRecapShelfImage(items, imgMap, colorMap, meta, spec) {
+  const summary = getRecapSummaryData(items, meta);
+  const { w: W, h: H } = spec;
+  const { canvas, ctx } = getRecapFrame(W, H);
+  const isSquare = spec.key === '1:1';
+  const isTall = spec.key === '9:16';
+
+  const headerBottom = drawRecapCenteredHeader(ctx, W, summary, isSquare ? 78 : (isTall ? 116 : 94), isSquare);
+
+  const count = items.length;
+  let numShelves = 3;
+  if (isSquare) numShelves = count <= 8 ? 1 : (count <= 20 ? 2 : (count <= 34 ? 3 : 4));
+  else if (isTall) numShelves = count <= 7 ? 1 : (count <= 16 ? 2 : (count <= 28 ? 3 : (count <= 42 ? 4 : 5)));
+  else numShelves = count <= 8 ? 1 : (count <= 18 ? 2 : (count <= 34 ? 3 : 4));
+
+  const perShelf = Math.ceil(count / numShelves);
+  const rows = [];
+  for (let i = 0; i < count; i += perShelf) rows.push(items.slice(i, i + perShelf));
+
+  const SHELF_X = 64;
+  const SHELF_W = W - SHELF_X * 2;
+  const areaTop = headerBottom + (isSquare ? 44 : 74);
+  const areaBottom = H - (isSquare ? 88 : 108);
+  const areaH = areaBottom - areaTop;
+  const rowStep = areaH / rows.length;
+  const PLANK_H = 22;
+  const maxBookH = Math.min(isSquare ? 245 : (isTall ? 280 : 242), Math.max(115, rowStep - PLANK_H - 36));
+  const spineGap = 8;
+
+  rows.forEach((rowItems, rIdx) => {
+    const shelfTopY = areaTop + (rIdx + 1) * rowStep - PLANK_H - 8;
+    const isLastRow = rIdx === rows.length - 1;
+    const decoReserve = (isLastRow && rowItems.length <= Math.max(1, perShelf - 1)) ? 162 : 0;
+    const maxRowW = SHELF_W - 44 - decoReserve;
+
+    const rawWidths = rowItems.map(b => {
+      const p = parseInt(b.totalPage, 10) || 260;
+      const ratio = Math.max(0.76, Math.min(1.85, p / 260));
+      return Math.round(52 * ratio);
+    });
+    const rawSum = rawWidths.reduce((a, b) => a + b, 0) + Math.max(0, rowItems.length - 1) * spineGap;
+    let widths = rawWidths;
+    if (rawSum > maxRowW) {
+      const usableW = maxRowW - Math.max(0, rowItems.length - 1) * spineGap;
+      const rawOnly = rawWidths.reduce((a, b) => a + b, 0);
+      widths = rawWidths.map(w => Math.max(18, Math.floor((w / rawOnly) * usableW)));
+    } else if (rowItems.length <= 4) {
+      widths = rawWidths.map(w => Math.min(108, Math.max(58, w)));
+    }
+
+    let cursorX = SHELF_X + 22;
+    rowItems.forEach((b, bIdx) => {
+      const bw = widths[bIdx];
+      const hVar = 0.85 + ((hashRecapSeed(b.id || b.title) % 16) / 100);
+      const bh = Math.round(maxBookH * Math.min(1, hVar));
+      const bx = cursorX;
+      const by = shelfTopY - bh;
+      const spineColor = colorMap[b.id] || getRecapItemFallbackColor(b, bIdx);
+      const textColor = getRecapContrastText(spineColor);
+      const rating = parseFloat(b.rating) || 0;
+
+      // 책등 본체
+      ctx.fillStyle = spineColor;
+      drawRoundedRectCanvas(ctx, bx, by, bw, bh, 5);
+      ctx.fill();
+      ctx.strokeStyle = mixHex(spineColor, '#1C1917', 0.2);
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      // 좌측 은은한 하이라이트
+      ctx.fillStyle = 'rgba(255,255,255,0.18)';
+      ctx.fillRect(bx + 2, by + 4, Math.max(3, Math.round(bw * 0.14)), bh - 8);
+
+      // 상/하 띠지 장식
+      ctx.fillStyle = rating >= 4.5 ? 'rgba(245,197,66,0.72)' : 'rgba(255,255,255,0.32)';
+      ctx.fillRect(bx + 2, by + 16, bw - 4, 4);
+      ctx.fillRect(bx + 2, by + bh - 20, bw - 4, 4);
+      if (rating >= 4.0) {
+        ctx.fillStyle = rating >= 4.5 ? '#FDE68A' : 'rgba(255,255,255,0.88)';
+        ctx.font = `700 ${Math.min(16, Math.max(10, bw - 8))}px ${RECAP_FONT_BASE}`;
+        ctx.textAlign = 'center';
+        ctx.fillText('★', bx + bw / 2, by + 38);
+      }
+
+      // 세로 제목 (가운데 회전)
+      if (bw >= 20) {
+        ctx.save();
+        const titleCenterY = by + (rating >= 4.0 ? 48 : 30) + (bh - (rating >= 4.0 ? 78 : 60)) / 2;
+        const maxTitleLen = bh - (rating >= 4.0 ? 90 : 72);
+        ctx.translate(bx + bw / 2, titleCenterY);
+        ctx.rotate(-Math.PI / 2);
+        ctx.fillStyle = textColor;
+        const fontSize = Math.max(11, Math.min(17, Math.round(bw * 0.34)));
+        ctx.font = `700 ${fontSize}px ${RECAP_FONT_BASE}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(fitTextCanvas(ctx, b.title || '', maxTitleLen), 0, 1);
+        ctx.restore();
+      }
+
+      cursorX += bw + spineGap;
+    });
+
+    // 마지막 선반 우측 빈자리에 잠든 고양이 & 화분
+    const remainW = (SHELF_X + SHELF_W - 18) - cursorX;
+    if (isLastRow && remainW >= 148) {
+      drawShelfDecoCatAndFern(ctx, SHELF_X + SHELF_W - 168, shelfTopY);
+    }
+
+    // 원목 선반 판자
+    ctx.fillStyle = '#DFC7A7';
+    drawRoundedRectCanvas(ctx, SHELF_X, shelfTopY, SHELF_W, PLANK_H, 6);
+    ctx.fill();
+    ctx.fillStyle = '#CBAE87';
+    ctx.fillRect(SHELF_X + 4, shelfTopY + PLANK_H - 6, SHELF_W - 8, 6);
+    ctx.strokeStyle = '#BDA079';
+    ctx.lineWidth = 1.6;
+    drawRoundedRectCanvas(ctx, SHELF_X, shelfTopY, SHELF_W, PLANK_H, 6);
+    ctx.stroke();
+  });
+
+  drawRecapFooter(ctx, W, H, '');
+  return {
+    styleKey: 'shelf',
+    label: '감성 책장형 (책등)',
+    dataUrl: canvas.toDataURL('image/png'),
+    fileName: `${summary.filePrefix}_책장형.png`
+  };
+}
+
+// ── ④ 표지 콜라주형 (모자이크 격자 + 빈칸 요약 타일 자동 채움) ──
+function buildRecapCollageImage(items, imgMap, colorMap, meta, spec) {
+  const summary = getRecapSummaryData(items, meta);
+  const { theme } = summary;
+  const { w: W, h: H } = spec;
+  const { canvas, ctx } = getRecapFrame(W, H);
+  const count = items.length;
+  const PAD_X = 56;
+  const gridW = W - PAD_X * 2;
+
+  const drawStatTile = (x, y, tw, th, filled, bigText, smallText = '') => {
+    ctx.fillStyle = filled ? theme.accentMain : '#FFFFFF';
+    drawRoundedRectCanvas(ctx, x, y, tw, th, 16);
+    ctx.fill();
+    ctx.strokeStyle = filled ? theme.accentMain : theme.accentBorder;
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = filled ? '#FFFFFF' : '#1C1917';
+    const bigFont = Math.max(20, Math.min(34, Math.round(tw * 0.18)));
+    ctx.font = `800 ${bigFont}px ${RECAP_FONT_BASE}`;
+    if (smallText) {
+      ctx.fillText(smallText, x + tw / 2, y + th / 2 - bigFont * 0.62);
+      ctx.fillText(bigText, x + tw / 2, y + th / 2 + bigFont * 0.56);
+    } else {
+      ctx.fillText(bigText, x + tw / 2, y + th / 2);
+    }
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+  };
+
+  let gridTop = 62;
+  let gridBottom = H - 78;
+  let cols = 5, rows = 6, useHeader = false, statTiles = [];
+
+  if (count <= 4) {
+    useHeader = true;
+    cols = count === 1 ? 1 : 2;
+    rows = Math.ceil(count / cols);
+  } else {
+    const statPool = [
+      { filled: true, big: meta.scope === 'month' ? `${meta.month}월` : `${meta.year}년`, small: meta.scope === 'month' ? `${meta.year}` : '' },
+      { filled: false, big: `총 ${count}${theme.unit}`, small: '' },
+      theme.isBook && summary.totalPages > 0
+        ? { filled: true, big: `${summary.totalPages.toLocaleString()}p`, small: '' }
+        : { filled: true, big: summary.verb, small: meta.scope === 'month' ? '이달의 기록' : '연간 기록' },
+      { filled: false, big: `★ ${summary.avgStar}`, small: '평균' }
+    ];
+
+    const gridHNoHdr = gridBottom - gridTop;
+    const gridRatio = gridW / gridHNoHdr;
+    const targetTileRatio = theme.isBook ? 0.8 : 0.92;
+    let best = null;
+
+    for (let c = 3; c <= 8; c++) {
+      const rBase = Math.ceil(count / c);
+      const rCandidates = [rBase];
+      if (rBase * c - count < 4) rCandidates.push(Math.ceil((count + 4) / c));
+      rCandidates.forEach(r => {
+        const free = c * r - count;
+        const tileR = (gridW / c) / (gridHNoHdr / r);
+        if (tileR < 0.56 || tileR > 1.35) return;
+        const ratioErr = Math.abs((c * targetTileRatio) / r - gridRatio);
+        const bonus = free === 4 ? -0.25 : (free === 0 ? -0.18 : (free >= 1 && free <= 3 ? -0.08 : 0.35));
+        const score = ratioErr + bonus + (free > 6 ? 1 : 0);
+        if (!best || score < best.score) best = { c, r, free, score };
+      });
+    }
+
+    if (best && best.free >= 1 && best.free <= 4) {
+      cols = best.c;
+      rows = best.r;
+      statTiles = statPool.slice(0, best.free);
+    } else {
+      useHeader = true;
+      cols = best ? best.c : Math.min(6, Math.max(3, Math.ceil(Math.sqrt(count))));
+      rows = Math.ceil(count / cols);
+    }
+  }
+
+  if (useHeader) {
+    const hdrBottom = drawRecapCenteredHeader(ctx, W, summary, spec.key === '1:1' ? 68 : 88, true);
+    gridTop = hdrBottom + 32;
+  }
+
+  const gap = cols >= 6 ? 14 : 18;
+  const availH = gridBottom - gridTop;
+  const tileW = Math.floor((gridW - (cols - 1) * gap) / cols);
+  let tileH = Math.floor((availH - (rows - 1) * gap) / rows);
+  if (useHeader && count <= 4) {
+    tileH = Math.min(tileH, Math.round(tileW * 1.32));
+  }
+  const actualTotalH = rows * tileH + (rows - 1) * gap;
+  const startY = gridTop + Math.max(0, Math.floor((availH - actualTotalH) / 2));
+
+  // 요약 타일 위치 선정 (충돌 없음 보장)
+  const statPosMap = {};
+  if (statTiles.length > 0) {
+    const totalSlots = cols * rows;
+    const picked = [];
+    const tryPick = (idx) => {
+      if (idx >= 0 && idx < totalSlots && !picked.includes(idx) && picked.length < statTiles.length) picked.push(idx);
+    };
+    tryPick(0);
+    if (statTiles.length >= 2) tryPick(1);
+    if (statTiles.length >= 3) tryPick(Math.floor(rows / 2) * cols + Math.max(0, cols - 2));
+    if (statTiles.length >= 4) tryPick(Math.min(rows - 1, Math.floor(rows / 2) + 1) * cols + Math.max(0, cols - 2));
+    for (let k = totalSlots - 1; picked.length < statTiles.length && k >= 0; k--) tryPick(k);
+    picked.forEach((slotIdx, i) => { statPosMap[slotIdx] = statTiles[i]; });
+  }
+
+  let itemIdx = 0;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const slotIdx = r * cols + c;
+      const x = PAD_X + c * (tileW + gap);
+      const y = startY + r * (tileH + gap);
+
+      if (statPosMap[slotIdx]) {
+        const st = statPosMap[slotIdx];
+        drawStatTile(x, y, tileW, tileH, st.filled, st.big, st.small);
+      } else if (itemIdx < count) {
+        const item = items[itemIdx++];
+        drawRecapCoverFit(ctx, imgMap[item.id], item, x, y, tileW, tileH, 14, 'contain', colorMap[item.id]);
+        ctx.strokeStyle = 'rgba(0,0,0,0.06)';
+        ctx.lineWidth = 1.2;
+        drawRoundedRectCanvas(ctx, x, y, tileW, tileH, 14);
+        ctx.stroke();
+      }
+    }
+  }
+
+  drawRecapFooter(ctx, W, H, '');
+  return {
+    styleKey: 'collage',
+    label: '표지 콜라주형 (모자이크)',
+    dataUrl: canvas.toDataURL('image/png'),
+    fileName: `${summary.filePrefix}_콜라주.png`
+  };
+}
+
+// ── ⑤ 통계 포스터형 (인포그래픽: 미니 표지 + 월별/주차별 막대 + 분야 도넛 + 요약 바) ──
+function buildRecapPosterImage(items, imgMap, colorMap, meta, spec) {
+  const summary = getRecapSummaryData(items, meta);
+  const { theme } = summary;
+  const { w: W, h: H } = spec;
+  const { canvas, ctx } = getRecapFrame(W, H);
+  const isSquare = spec.key === '1:1';
+  const isTall = spec.key === '9:16';
+  const PAD_X = 56;
+  const innerW = W - PAD_X * 2;
+  const ymStr = `${meta.year}-${String(meta.month).padStart(2, '0')}`;
+
+  // 헤더
+  ctx.textAlign = 'center';
+  ctx.fillStyle = theme.accentMain;
+  ctx.font = `700 ${isSquare ? 18 : 21}px ${RECAP_FONT_BASE}`;
+  ctx.fillText(summary.eyebrow, W / 2, isSquare ? 72 : 90);
+  ctx.fillStyle = '#1C1917';
+  ctx.font = `800 ${isSquare ? 42 : 50}px ${RECAP_FONT_BASE}`;
+  ctx.fillText(summary.titleMain, W / 2, isSquare ? 120 : 148);
+  ctx.textAlign = 'left';
+
+  // 상단 미니 표지 컬렉션 카드
+  const coverCardY = isSquare ? 146 : (isTall ? 196 : 186);
+  const coverCardH = isSquare ? 172 : (isTall ? 286 : 254);
+  ctx.fillStyle = '#FFFFFF';
+  drawRoundedRectCanvas(ctx, PAD_X, coverCardY, innerW, coverCardH, 24);
+  ctx.fill();
+  ctx.strokeStyle = '#E7E5E4';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  const innerPadX = 24, innerPadY = 20;
+  const stripW = innerW - innerPadX * 2;
+  const stripH = coverCardH - innerPadY * 2;
+  const cCount = items.length;
+  const thumbRows = cCount <= 13 ? (cCount <= 7 ? 1 : (isSquare ? 1 : 2)) : (cCount <= 28 ? 2 : 3);
+  const thumbCols = Math.ceil(cCount / thumbRows);
+  const tg = thumbCols > 10 ? 8 : 12;
+  let tw = Math.floor((stripW - (thumbCols - 1) * tg) / thumbCols);
+  let th = Math.floor((stripH - (thumbRows - 1) * tg) / thumbRows);
+  const maxTw = Math.round(th * (theme.isBook ? 0.78 : 0.92));
+  if (tw > maxTw) tw = maxTw;
+  const totalBlockH = thumbRows * th + (thumbRows - 1) * tg;
+  const stripStartY = coverCardY + innerPadY + Math.floor((stripH - totalBlockH) / 2);
+
+  for (let r = 0; r < thumbRows; r++) {
+    const rowSlice = items.slice(r * thumbCols, (r + 1) * thumbCols);
+    const rw = rowSlice.length * tw + Math.max(0, rowSlice.length - 1) * tg;
+    const rx = PAD_X + innerPadX + Math.floor((stripW - rw) / 2);
+    const ry = stripStartY + r * (th + tg);
+    rowSlice.forEach((item, idx) => {
+      drawRecapCoverFit(ctx, imgMap[item.id], item, rx + idx * (tw + tg), ry, tw, th, 6, 'cover', colorMap[item.id]);
+    });
+  }
+
+  // 중단 좌/우 통계 카드
+  const midY = coverCardY + coverCardH + (isSquare ? 22 : 30);
+  const midH = isSquare ? 556 : (isTall ? 670 : 636);
+  const halfGap = 24;
+  const halfW = Math.floor((innerW - halfGap) / 2);
+
+  // 좌측: 막대 차트 (연간=1~12월 / 월별=1~5주)
+  ctx.fillStyle = '#FFFFFF';
+  drawRoundedRectCanvas(ctx, PAD_X, midY, halfW, midH, 24);
+  ctx.fill();
+  ctx.strokeStyle = '#E7E5E4';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  const isYear = meta.scope === 'year';
+  ctx.fillStyle = '#1C1917';
+  ctx.font = `800 24px ${RECAP_FONT_BASE}`;
+  ctx.fillText(isYear ? (theme.isBook ? '월별 독서량' : '월별 감상량') : '주차별 기록', PAD_X + 28, midY + 46);
+
+  const bBins = isYear ? 12 : 5;
+  const bCounts = Array(bBins).fill(0);
+  items.forEach(item => {
+    const dStr = getRecapItemDateInScope(item, meta.scope, ymStr, theme.isBook);
+    if (isYear) {
+      const m = dStr.length >= 7 ? parseInt(dStr.slice(5, 7), 10) : 1;
+      bCounts[Math.min(11, Math.max(0, (m || 1) - 1))] += 1;
+    } else {
+      const d = dStr.length >= 10 ? parseInt(dStr.slice(8, 10), 10) : 1;
+      bCounts[Math.min(4, Math.max(0, Math.ceil((d || 1) / 7) - 1))] += 1;
+    }
+  });
+  const maxBin = Math.max(1, ...bCounts);
+  const chartX = PAD_X + 28;
+  const chartW = halfW - 56;
+  const chartTop = midY + 98;
+  const chartBottom = midY + midH - 64;
+  const chartH = chartBottom - chartTop;
+
+  ctx.strokeStyle = '#F5F5F4';
+  ctx.lineWidth = 1.5;
+  for (let i = 0; i <= 4; i++) {
+    const ly = chartTop + (chartH / 4) * i;
+    ctx.beginPath();
+    ctx.moveTo(chartX, ly);
+    ctx.lineTo(chartX + chartW, ly);
+    ctx.stroke();
+  }
+
+  const slotW = chartW / bBins;
+  const barW = isYear ? Math.max(12, Math.floor(slotW * 0.62)) : Math.max(26, Math.floor(slotW * 0.56));
+  bCounts.forEach((cnt, idx) => {
+    const bx = chartX + idx * slotW + (slotW - barW) / 2;
+    const bh = cnt > 0 ? Math.max(14, Math.round((cnt / maxBin) * (chartH - 18))) : 4;
+    ctx.fillStyle = cnt === maxBin && cnt > 0 ? theme.accentMain : (cnt > 0 ? mixHex(theme.accentMain, '#FFFFFF', 0.42) : '#E7E5E4');
+    drawRoundedRectCanvas(ctx, bx, chartBottom - bh, barW, bh, 7);
+    ctx.fill();
+
+    if (cnt > 0) {
+      ctx.fillStyle = '#44403C';
+      ctx.font = `700 ${isYear ? 15 : 18}px ${RECAP_FONT_BASE}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(String(cnt), bx + barW / 2, chartBottom - bh - 8);
+    }
+    ctx.fillStyle = '#78716C';
+    ctx.font = `600 ${isYear ? 14 : 17}px ${RECAP_FONT_BASE}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(isYear ? `${idx + 1}` : `${idx + 1}주`, bx + barW / 2, chartBottom + 28);
+  });
+  ctx.textAlign = 'left';
+
+  // 우측: 분야별 비중 도넛 차트
+  const rightX = PAD_X + halfW + halfGap;
+  ctx.fillStyle = '#FFFFFF';
+  drawRoundedRectCanvas(ctx, rightX, midY, halfW, midH, 24);
+  ctx.fill();
+  ctx.strokeStyle = '#E7E5E4';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.fillStyle = '#1C1917';
+  ctx.font = `800 24px ${RECAP_FONT_BASE}`;
+  ctx.fillText('분야별 비중', rightX + 28, midY + 46);
+
+  const catMap = {};
+  items.forEach(item => {
+    const k = String(item.category || '기타').trim() || '기타';
+    catMap[k] = (catMap[k] || 0) + 1;
+  });
+  const sortedCats = Object.entries(catMap).sort((a, b) => b[1] - a[1]);
+  const topCats = sortedCats.slice(0, 5);
+  if (sortedCats.length > 5) {
+    const rest = sortedCats.slice(5).reduce((s, [, v]) => s + v, 0);
+    topCats.push(['기타', rest]);
+  }
+
+  const donutCX = rightX + halfW / 2;
+  const donutR = isSquare ? 116 : 132;
+  const donutCY = midY + (isSquare ? 214 : 244);
+  let angle = -Math.PI / 2;
+  topCats.forEach(([, val], idx) => {
+    const slice = (val / Math.max(1, items.length)) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(donutCX, donutCY);
+    ctx.arc(donutCX, donutCY, donutR, angle, angle + slice);
+    ctx.closePath();
+    ctx.fillStyle = theme.chartColors[idx % theme.chartColors.length];
+    ctx.fill();
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+    angle += slice;
+  });
+  ctx.fillStyle = '#FFFFFF';
+  ctx.beginPath();
+  ctx.arc(donutCX, donutCY, donutR * 0.54, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#1C1917';
+  ctx.textAlign = 'center';
+  ctx.font = `800 28px ${RECAP_FONT_BASE}`;
+  ctx.fillText(`${items.length}${theme.unit}`, donutCX, donutCY + 8);
+  ctx.textAlign = 'left';
+
+  // 범례 (2열)
+  const legendY0 = donutCY + donutR + (isSquare ? 42 : 52);
+  topCats.forEach(([label, val], idx) => {
+    const col = idx % 2;
+    const row = Math.floor(idx / 2);
+    const lx = rightX + 32 + col * Math.floor((halfW - 44) / 2);
+    const ly = legendY0 + row * 40;
+    const pct = Math.round((val / Math.max(1, items.length)) * 100);
+    ctx.fillStyle = theme.chartColors[idx % theme.chartColors.length];
+    ctx.beginPath();
+    ctx.arc(lx + 7, ly - 5, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#44403C';
+    ctx.font = `700 17px ${RECAP_FONT_BASE}`;
+    ctx.fillText(fitTextCanvas(ctx, `${label} ${pct}%`, Math.floor((halfW - 60) / 2) - 20), lx + 22, ly + 1);
+  });
+
+  // 9:16 스토리 전용: 베스트 TOP 3 카드
+  let stripTopY = midY + midH + (isSquare ? 22 : 30);
+  if (isTall) {
+    const topCardH = 420;
+    ctx.fillStyle = '#FFFFFF';
+    drawRoundedRectCanvas(ctx, PAD_X, stripTopY, innerW, topCardH, 24);
+    ctx.fill();
+    ctx.strokeStyle = '#E7E5E4';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.fillStyle = '#1C1917';
+    ctx.font = `800 24px ${RECAP_FONT_BASE}`;
+    ctx.fillText(meta.scope === 'month' ? '🏆 이달의 베스트 TOP 3' : '🏆 올해의 베스트 TOP 3', PAD_X + 28, stripTopY + 46);
+
+    const bestList = [...items].sort((a, b) => (parseFloat(b.rating) || 0) - (parseFloat(a.rating) || 0)).slice(0, 3);
+    const bGap = 24;
+    const bCardW = Math.floor((innerW - 56 - bGap * 2) / 3);
+    const medals = ['🥇', '🥈', '🥉'];
+    bestList.forEach((item, idx) => {
+      const bx = PAD_X + 28 + idx * (bCardW + bGap);
+      const by = stripTopY + 74;
+      drawRecapCoverFit(ctx, imgMap[item.id], item, bx, by, bCardW, 246, 12, 'contain', colorMap[item.id]);
+      ctx.fillStyle = '#1C1917';
+      ctx.font = `700 19px ${RECAP_FONT_BASE}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(fitTextCanvas(ctx, `${medals[idx]} ${item.title || ''}`, bCardW), bx + bCardW / 2, by + 280);
+      const rv = parseFloat(item.rating) || 0;
+      ctx.fillStyle = '#D97706';
+      ctx.font = `700 18px ${RECAP_FONT_BASE}`;
+      ctx.fillText(rv > 0 ? `★ ${rv.toFixed(1)}` : (item.category || ''), bx + bCardW / 2, by + 310);
+      ctx.textAlign = 'left';
+    });
+    stripTopY += topCardH + 34;
+  }
+
+  // 하단 요약 바 (식빵 / 팝콘 환산)
+  const stripH2 = isSquare ? 78 : 98;
+  ctx.fillStyle = theme.accentSoft;
+  drawRoundedRectCanvas(ctx, PAD_X, stripTopY, innerW, stripH2, 22);
+  ctx.fill();
+  ctx.strokeStyle = theme.accentBorder;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  const funTail = theme.isBook
+    ? (summary.totalPages > 0 ? `  ·  🍞 식빵 ${(summary.totalPages / 600).toFixed(1)}봉지` : '')
+    : `  ·  🍿 팝콘 ${summary.totalCount}통`;
+  const bottomSummaryText = `${summary.pillText}${funTail}`;
+  ctx.fillStyle = '#292524';
+  ctx.font = `800 ${isSquare ? 22 : 25}px ${RECAP_FONT_BASE}`;
+  ctx.textAlign = 'center';
+  ctx.fillText(fitTextCanvas(ctx, bottomSummaryText, innerW - 40), W / 2, stripTopY + stripH2 / 2 + 8);
+  ctx.textAlign = 'left';
+
+  drawRecapFooter(ctx, W, H, '');
+  return {
+    styleKey: 'poster',
+    label: '통계 포스터형 (인포그래픽)',
+    dataUrl: canvas.toDataURL('image/png'),
+    fileName: `${summary.filePrefix}_통계포스터.png`
+  };
+}
+
+// ── 다운로드 & 스튜디오 UI 제어 ──
 function downloadAnnualSingleImage(idx) {
   const item = (window._annualGeneratedImages || [])[idx];
   if (!item) return;
@@ -14210,319 +15470,229 @@ function downloadAnnualSingleImage(idx) {
   link.remove();
 }
 
-async function exportAnnualStatsImages() {
-  const isBook = currentStatsDomain === 'book';
-  const rawList = isBook ? getBooksMaster() : (window.mingleMediaList || []);
-  const thisYear = currentDate.slice(0, 4);
-  const targetYear = currentStatsYear || thisYear;
+function openRecapStudioModal(initialScope = 'year') {
+  const domain = currentStatsDomain || 'book';
+  const isBook = domain === 'book';
+  const years = getRecapAvailableYears(domain);
+  const defaultYear = (initialScope === 'year' && currentStatsYear && years.includes(currentStatsYear))
+    ? currentStatsYear
+    : (currentDate.slice(0, 4) || years[0]);
+  const defaultMonth = parseInt(currentDate.slice(5, 7), 10) || 1;
 
-  const yearCompleted = rawList.filter(item => {
-    if (item.status !== 'completed') return false;
-    if (isBook) return Boolean(item.endDate && String(item.endDate).startsWith(targetYear));
-    const refDate = item.endDate || item.startDate || thisYear;
-    return String(refDate).startsWith(targetYear);
-  }).sort((a, b) => (a.endDate || a.startDate || '').localeCompare(b.endDate || b.startDate || ''));
-      
-  if (yearCompleted.length === 0) {
-    alert(`${targetYear}년에 완독·완주한 기록이 아직 없어요!`);
+  window._recapStudioState = {
+    domain,
+    scope: initialScope === 'month' ? 'month' : 'year',
+    year: defaultYear,
+    month: defaultMonth,
+    ratio: (window._recapStudioState && RECAP_RATIO_SPECS[window._recapStudioState.ratio]) ? window._recapStudioState.ratio : '4:5',
+    styles: { card: true, bar: true, shelf: isBook, collage: true, poster: true }
+  };
+
+  let modal = document.getElementById('modalRecapStudio');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'modalRecapStudio';
+    document.body.appendChild(modal);
+  }
+  modal.className = 'fixed inset-0 z-[95] bg-black/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4';
+  modal.classList.remove('hidden');
+  renderRecapStudioModal();
+}
+
+function closeRecapStudioModal() {
+  document.getElementById('modalRecapStudio')?.classList.add('hidden');
+}
+
+function setRecapStudioScope(scope) {
+  window._recapStudioState.scope = scope;
+  renderRecapStudioModal();
+}
+
+function setRecapStudioYear(year) {
+  window._recapStudioState.year = year;
+  renderRecapStudioModal();
+}
+
+function setRecapStudioMonth(month) {
+  window._recapStudioState.month = parseInt(month, 10) || 1;
+  renderRecapStudioModal();
+}
+
+function setRecapStudioRatio(ratio) {
+  window._recapStudioState.ratio = ratio;
+  renderRecapStudioModal();
+}
+
+function toggleRecapStudioStyle(styleKey, checked) {
+  window._recapStudioState.styles[styleKey] = !!checked;
+}
+
+function renderRecapStudioModal() {
+  const modal = document.getElementById('modalRecapStudio');
+  if (!modal) return;
+  const st = window._recapStudioState;
+  const theme = getRecapTheme(st.domain);
+  const years = getRecapAvailableYears(st.domain);
+  const previewCount = getRecapItems(st.domain, st.scope, st.year, st.month).length;
+
+  const styleDefs = [
+    { key: 'card', label: '월별 카드형 (3줄 압축)' },
+    { key: 'bar', label: st.scope === 'year' ? '표지 막대형 (리더스식)' : '주차별 표지 막대형' },
+    ...(theme.isBook ? [{ key: 'shelf', label: '감성 책장형 (책등)' }] : []),
+    { key: 'collage', label: '표지 콜라주형 (모자이크)' },
+    { key: 'poster', label: '통계 포스터형 (인포그래픽)' }
+  ];
+
+  const ratioBtns = Object.values(RECAP_RATIO_SPECS).map(spec => {
+    const active = st.ratio === spec.key;
+    return `<button type="button" onclick="setRecapStudioRatio('${spec.key}')" class="flex-1 py-1.5 rounded-xl text-[11px] font-bold border transition ${active ? `${theme.btnClass} text-white border-transparent shadow-2xs` : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'}">${spec.label}</button>`;
+  }).join('');
+
+  const yearOpts = years.map(y => {
+    const cnt = getRecapItems(st.domain, 'year', y, 1).length;
+    return `<option value="${y}" ${y === st.year ? 'selected' : ''}>${y}년 (${cnt}${theme.unit})</option>`;
+  }).join('');
+
+  const monthOpts = Array.from({ length: 12 }, (_, idx) => {
+    const m = idx + 1;
+    const cnt = getRecapItems(st.domain, 'month', st.year, m).length;
+    return `<option value="${m}" ${m === st.month ? 'selected' : ''}>${m}월 (${cnt}${theme.unit})</option>`;
+  }).join('');
+
+  modal.innerHTML = `
+    <div class="bg-white rounded-2xl p-4 max-w-sm w-full shadow-2xl max-h-[90vh] flex flex-col overflow-hidden border border-stone-200">
+      <div class="flex items-center justify-between border-b border-stone-100 pb-2.5 shrink-0">
+        <h4 class="text-xs font-extrabold text-stone-800">📸 ${theme.isBook ? '독서' : '감상'} 결산 이미지 스튜디오</h4>
+        <button type="button" onclick="closeRecapStudioModal()" class="bg-stone-100 hover:bg-rose-100 hover:text-rose-500 text-stone-500 px-2 py-1 rounded-lg text-[10px] font-bold">✕ 닫기</button>
+      </div>
+
+      <div id="recapStudioScrollBody" class="flex-1 overflow-y-auto no-scrollbar py-3 space-y-3 text-xs">
+        <!-- 기간 선택 -->
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="text-[10px] font-bold text-stone-500">📅 결산 기간</span>
+            <span class="text-[10px] font-bold ${theme.isBook ? 'text-emerald-700' : 'text-indigo-700'} font-mono">대상 ${previewCount}${theme.unit}</span>
+          </div>
+          <div class="flex gap-1.5">
+            <button type="button" onclick="setRecapStudioScope('year')" class="flex-1 py-1.5 rounded-xl text-[11px] font-bold border transition ${st.scope === 'year' ? 'bg-stone-800 text-white border-stone-800' : 'bg-stone-50 text-stone-600 border-stone-200'}">🗓️ 연간 전체</button>
+            <button type="button" onclick="setRecapStudioScope('month')" class="flex-1 py-1.5 rounded-xl text-[11px] font-bold border transition ${st.scope === 'month' ? 'bg-stone-800 text-white border-stone-800' : 'bg-stone-50 text-stone-600 border-stone-200'}">📖 월별 선택</button>
+          </div>
+          <div class="flex gap-1.5">
+            <select onchange="setRecapStudioYear(this.value)" class="flex-1 bg-stone-50 border border-stone-200 rounded-xl px-2.5 py-1.5 text-[11px] font-bold text-stone-800">${yearOpts}</select>
+            ${st.scope === 'month' ? `<select onchange="setRecapStudioMonth(this.value)" class="flex-1 bg-stone-50 border border-stone-200 rounded-xl px-2.5 py-1.5 text-[11px] font-bold text-stone-800">${monthOpts}</select>` : ''}
+          </div>
+        </div>
+
+        <!-- 비율 선택 -->
+        <div class="space-y-1.5">
+          <span class="text-[10px] font-bold text-stone-500 block">📐 이미지 비율</span>
+          <div class="flex gap-1.5">${ratioBtns}</div>
+        </div>
+
+        <!-- 스타일 버전 선택 -->
+        <div class="space-y-1.5 bg-stone-50 border border-stone-200/80 rounded-xl p-2.5">
+          <span class="text-[10px] font-bold text-stone-500 block">🎨 생성할 버전 선택 (기본 전체)</span>
+          <div class="grid grid-cols-1 gap-1.5">
+            ${styleDefs.map(def => `
+              <label class="flex items-center gap-2 text-[11px] font-bold text-stone-700 cursor-pointer select-none">
+                <input type="checkbox" ${st.styles[def.key] ? 'checked' : ''} onchange="toggleRecapStudioStyle('${def.key}', this.checked)" class="rounded ${theme.isBook ? 'accent-emerald-600' : 'accent-indigo-600'} w-3.5 h-3.5">
+                <span>${def.label}</span>
+              </label>
+            `).join('')}
+          </div>
+        </div>
+
+        <button type="button" id="btnRunRecapGenerate" onclick="runRecapStudioGenerate()" class="w-full py-2.5 ${theme.btnClass} text-white font-bold text-xs rounded-xl shadow-sm transition">
+          ✨ 선택한 버전 이미지 만들기
+        </button>
+
+        <div id="recapStudioResults" class="space-y-3 pt-1"></div>
+      </div>
+    </div>
+  `;
+}
+
+async function runRecapStudioGenerate() {
+  const st = window._recapStudioState;
+  const theme = getRecapTheme(st.domain);
+  const spec = RECAP_RATIO_SPECS[st.ratio] || RECAP_RATIO_SPECS['4:5'];
+  const items = getRecapItems(st.domain, st.scope, st.year, st.month);
+
+  if (items.length === 0) {
+    alert(`선택한 기간(${st.scope === 'month' ? `${st.year}년 ${st.month}월` : `${st.year}년`})에 기록된 내역이 없어요!`);
     return;
   }
 
-  const btn = document.getElementById('btnExportAnnualFeed');
-  const origBtnHtml = btn ? btn.innerHTML : '';
+  const wanted = ['card', 'bar', 'shelf', 'collage', 'poster'].filter(k => {
+    if (k === 'shelf' && !theme.isBook) return false;
+    return !!st.styles[k];
+  });
+  if (wanted.length === 0) {
+    alert('최소 1개 이상의 스타일 버전을 체크해 주세요!');
+    return;
+  }
+
+  const btn = document.getElementById('btnRunRecapGenerate');
+  const resultsEl = document.getElementById('recapStudioResults');
+  const origTxt = btn ? btn.innerText : '';
   if (btn) {
     btn.disabled = true;
-    btn.innerHTML = '⏳ 이미지 생성 중...';
+    btn.innerText = '⏳ 표지 불러와서 이미지 생성 중...';
   }
+  if (resultsEl) resultsEl.innerHTML = '';
 
   try {
     const imgMap = {};
-    await Promise.all(yearCompleted.map(async item => {
-      const url = isBook ? getBookCoverUrl(item) : formatMediaCoverUrl(item.cover);
-      imgMap[item.id] = await loadCorsSafeImageForCanvas(url);
+    const colorMap = {};
+    await Promise.all(items.map(async (item, idx) => {
+      const url = theme.isBook ? getBookCoverUrl(item) : formatMediaCoverUrl(item.cover);
+      const img = await loadCorsSafeImageForCanvas(url);
+      imgMap[item.id] = img;
+      colorMap[item.id] = extractDominantColorFromImage(img, url, getRecapItemFallbackColor(item, idx));
     }));
 
-    const byMonth = {};
-    yearCompleted.forEach(item => {
-      const refDate = item.endDate || item.startDate || '';
-      const m = refDate.length >= 7 ? refDate.slice(5, 7) : '99';
-      if (!byMonth[m]) byMonth[m] = [];
-      byMonth[m].push(item);
-    });
-    const monthKeys = Object.keys(byMonth).sort((a, b) => a.localeCompare(b));
-
-    const W = 1080;
-    const H = 1350;
-    const PAD_X = 64;
-    const GAP_X = 22;
-    const CARD_W = Math.floor((W - PAD_X * 2 - GAP_X * 2) / 3);
-    const CARD_H = 342;
-    const GAP_Y = 18;
-    const MONTH_HDR_H = 52;
-    const MAX_Y = 1245;
-
-    const pages = [];
-    let currentPage = { isFirst: true, blocks: [] };
-    let cursorY = 308;
-
-    monthKeys.forEach(mKey => {
-      const itemsInMonth = byMonth[mKey];
-      const monthTitle = mKey === '99' ? '날짜 미지정' : `${parseInt(mKey, 10)}월`;
-      const unit = isBook ? '권' : '편';
-
-      if (cursorY + MONTH_HDR_H + 12 + CARD_H > MAX_Y && currentPage.blocks.length > 0) {
-        pages.push(currentPage);
-        currentPage = { isFirst: false, blocks: [] };
-        cursorY = 158;
-      }
-
-      currentPage.blocks.push({
-        type: 'monthHeader',
-        y: cursorY,
-        label: `🗓️ ${monthTitle}`,
-        countText: `${itemsInMonth.length}${unit}`
-      });
-      cursorY += MONTH_HDR_H + 12;
-
-      for (let i = 0; i < itemsInMonth.length; i += 3) {
-        if (cursorY + CARD_H > MAX_Y && currentPage.blocks.length > 0) {
-          pages.push(currentPage);
-          currentPage = { isFirst: false, blocks: [] };
-          cursorY = 158;
-        }
-        currentPage.blocks.push({
-          type: 'row',
-          y: cursorY,
-          items: itemsInMonth.slice(i, i + 3)
-        });
-        cursorY += CARD_H + GAP_Y;
-      }
-      cursorY += 10;
-    });
-
-    if (currentPage.blocks.length > 0) pages.push(currentPage);
-
-    const totalCount = yearCompleted.length;
-    const totalPages = isBook ? yearCompleted.reduce((s, b) => s + (parseInt(b.totalPage, 10) || 0), 0) : 0;
-    const rated = yearCompleted.filter(i => parseFloat(i.rating) > 0);
-    const avgStar = rated.length > 0
-      ? (rated.reduce((s, c) => s + parseFloat(c.rating), 0) / rated.length).toFixed(1)
-      : '0.0';
-
-    const accentMain = isBook ? '#059669' : '#4F46E5';
-    const accentSoft = isBook ? '#ECFDF5' : '#EEF2FF';
-    const accentBorder = isBook ? '#A7F3D0' : '#C7D2FE';
-    const pastelFallbacks = ['#D1FAE5', '#FEF3C7', '#FFE4E6', '#E0E7FF', '#CCFBF1', '#FFEDD5'];
-    const fontBase = 'Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
-
     const generated = [];
-
-    for (let pIdx = 0; pIdx < pages.length; pIdx++) {
-      const page = pages[pIdx];
-      const canvas = document.createElement('canvas');
-      canvas.width = W;
-      canvas.height = H;
-      const ctx = canvas.getContext('2d');
-
-      ctx.fillStyle = '#FAF8F5';
-      ctx.fillRect(0, 0, W, H);
-
-      ctx.strokeStyle = '#E7E5E4';
-      ctx.lineWidth = 3;
-      drawRoundedRectCanvas(ctx, 28, 28, W - 56, H - 56, 36);
-      ctx.stroke();
-
-      if (page.isFirst) {
-        ctx.fillStyle = accentMain;
-        ctx.font = `700 22px ${fontBase}`;
-        ctx.fillText(`MINGLE LOG · ${targetYear} ${isBook ? 'READING' : 'MEDIA'} RECAP`, PAD_X, 98);
-
-        ctx.fillStyle = '#1C1917';
-        ctx.font = `800 50px ${fontBase}`;
-        ctx.fillText(`${targetYear}년 연간 ${isBook ? '독서' : '감상'} 결산 ${isBook ? '📚' : '📺'}`, PAD_X, 162);
-
-        ctx.fillStyle = '#FFFFFF';
-        drawRoundedRectCanvas(ctx, PAD_X, 192, W - PAD_X * 2, 76, 22);
-        ctx.fill();
-        ctx.strokeStyle = accentBorder;
-        ctx.lineWidth = 2.5;
-        ctx.stroke();
-
-        const summaryText = isBook
-          ? `총 ${totalCount}권 완독${totalPages > 0 ? `   ·   누적 ${totalPages.toLocaleString()}p` : ''}   ·   평균 ⭐ ${avgStar}`
-          : `총 ${totalCount}편 완주   ·   평균 ⭐ ${avgStar}`;
-
-        ctx.fillStyle = '#292524';
-        ctx.font = `700 26px ${fontBase}`;
-        ctx.textAlign = 'center';
-        ctx.fillText(summaryText, W / 2, 239);
-        ctx.textAlign = 'left';
-      } else {
-        ctx.fillStyle = '#78716C';
-        ctx.font = `700 24px ${fontBase}`;
-        ctx.fillText(`MINGLE LOG · ${targetYear}년 연간 ${isBook ? '독서' : '감상'} 결산 (${pIdx + 1}/${pages.length})`, PAD_X, 112);
-
-        ctx.strokeStyle = '#E7E5E4';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(PAD_X, 132);
-        ctx.lineTo(W - PAD_X, 132);
-        ctx.stroke();
-      }
-
-      page.blocks.forEach(block => {
-        if (block.type === 'monthHeader') {
-          ctx.fillStyle = '#F5F5F4';
-          drawRoundedRectCanvas(ctx, PAD_X, block.y, W - PAD_X * 2, MONTH_HDR_H, 16);
-          ctx.fill();
-
-          ctx.fillStyle = '#292524';
-          ctx.font = `800 24px ${fontBase}`;
-          ctx.fillText(block.label, PAD_X + 20, block.y + 34);
-
-          ctx.font = `700 20px ${fontBase}`;
-          const badgeW = ctx.measureText(block.countText).width + 32;
-          const badgeX = W - PAD_X - badgeW - 14;
-          ctx.fillStyle = accentSoft;
-          drawRoundedRectCanvas(ctx, badgeX, block.y + 10, badgeW, 32, 16);
-          ctx.fill();
-          ctx.strokeStyle = accentBorder;
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
-
-          ctx.fillStyle = accentMain;
-          ctx.textAlign = 'center';
-          ctx.fillText(block.countText, badgeX + badgeW / 2, block.y + 33);
-          ctx.textAlign = 'left';
-        } else if (block.type === 'row') {
-          block.items.forEach((item, colIdx) => {
-            const cx = PAD_X + colIdx * (CARD_W + GAP_X);
-            const cy = block.y;
-
-            ctx.fillStyle = '#FFFFFF';
-            drawRoundedRectCanvas(ctx, cx, cy, CARD_W, CARD_H, 20);
-            ctx.fill();
-            ctx.strokeStyle = '#E7E5E4';
-            ctx.lineWidth = 2;
-            ctx.stroke();
-
-            const imgPad = 14;
-            const imgX = cx + imgPad;
-            const imgY = cy + imgPad;
-            const imgW = CARD_W - imgPad * 2;
-            const imgH = 226;
-
-            ctx.save();
-            drawRoundedRectCanvas(ctx, imgX, imgY, imgW, imgH, 14);
-            ctx.clip();
-
-            const loadedImg = imgMap[item.id];
-            if (loadedImg && loadedImg.naturalWidth > 0) {
-              ctx.fillStyle = '#F5F5F4';
-              ctx.fillRect(imgX, imgY, imgW, imgH);
-              const scale = Math.min(imgW / loadedImg.naturalWidth, imgH / loadedImg.naturalHeight);
-              const drawW = loadedImg.naturalWidth * scale;
-              const drawH = loadedImg.naturalHeight * scale;
-              ctx.drawImage(loadedImg, imgX + (imgW - drawW) / 2, imgY + (imgH - drawH) / 2, drawW, drawH);
-            } else {
-              const bgCol = pastelFallbacks[(colIdx + pIdx) % pastelFallbacks.length];
-              ctx.fillStyle = bgCol;
-              ctx.fillRect(imgX, imgY, imgW, imgH);
-
-              ctx.fillStyle = '#292524';
-              ctx.font = `800 21px ${fontBase}`;
-              ctx.textAlign = 'center';
-              ctx.fillText(fitTextCanvas(ctx, item.title, imgW - 28), imgX + imgW / 2, imgY + imgH / 2 - 4);
-              ctx.fillStyle = '#57534E';
-              ctx.font = `600 16px ${fontBase}`;
-              ctx.fillText(fitTextCanvas(ctx, item.author || item.platform || '', imgW - 28), imgX + imgW / 2, imgY + imgH / 2 + 26);
-              ctx.textAlign = 'left';
-            }
-            ctx.restore();
-
-            ctx.fillStyle = '#1C1917';
-            ctx.font = `700 20px ${fontBase}`;
-            ctx.fillText(fitTextCanvas(ctx, item.title, CARD_W - 28), cx + 14, cy + 272);
-
-            const rVal = parseFloat(item.rating) || 0;
-            const subLeft = rVal > 0 ? `★ ${rVal.toFixed(1)}` : (isBook ? (item.author || '') : (item.category || ''));
-            ctx.fillStyle = rVal > 0 ? '#D97706' : '#78716C';
-            ctx.font = `700 17px ${fontBase}`;
-            ctx.fillText(fitTextCanvas(ctx, subLeft, 150), cx + 14, cy + 306);
-
-            const dateShort = (item.endDate || item.startDate || '').slice(5).replace('-', '.');
-            if (dateShort) {
-              ctx.fillStyle = '#A8A29E';
-              ctx.font = `600 16px ${fontBase}`;
-              ctx.textAlign = 'right';
-              ctx.fillText(dateShort, cx + CARD_W - 14, cy + 306);
-              ctx.textAlign = 'left';
-            }
-          });
-        }
-      });
-
-      ctx.fillStyle = '#A8A29E';
-      ctx.font = `600 18px ${fontBase}`;
-      ctx.fillText('밍글로그 · Mingle Log', PAD_X, H - 52);
-      ctx.textAlign = 'right';
-      ctx.fillText(`${pIdx + 1} / ${pages.length}`, W - PAD_X, H - 52);
-      ctx.textAlign = 'left';
-
-      const suffix = pages.length > 1 ? `_${pIdx + 1}` : '';
-      generated.push({
-        dataUrl: canvas.toDataURL('image/png'),
-        fileName: `${targetYear}_${isBook ? '독서결산' : '감상결산'}${suffix}.png`
-      });
-    }
+    if (wanted.includes('card')) generated.push(...buildRecapCardPages(items, imgMap, colorMap, st, spec));
+    if (wanted.includes('bar')) generated.push(buildRecapBarImage(items, imgMap, colorMap, st, spec));
+    if (wanted.includes('shelf') && theme.isBook) generated.push(buildRecapShelfImage(items, imgMap, colorMap, st, spec));
+    if (wanted.includes('collage')) generated.push(buildRecapCollageImage(items, imgMap, colorMap, st, spec));
+    if (wanted.includes('poster')) generated.push(buildRecapPosterImage(items, imgMap, colorMap, st, spec));
 
     window._annualGeneratedImages = generated;
 
-    if (generated.length === 1) {
-      downloadAnnualSingleImage(0);
-      alert('인스타 피드용 결산 이미지 1장이 저장되었어요! 📸');
-      return;
-    }
-
-    let previewModal = document.getElementById('modalAnnualPreview');
-    if (!previewModal) {
-      previewModal = document.createElement('div');
-      previewModal.id = 'modalAnnualPreview';
-      document.body.appendChild(previewModal);
-    }
-
-    const btnColor = isBook ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-indigo-600 hover:bg-indigo-700';
-    previewModal.className = 'fixed inset-0 z-[95] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4';
-    previewModal.innerHTML = `
-      <div class="bg-white rounded-2xl p-4 max-w-sm w-full shadow-xl max-h-[90vh] overflow-y-auto no-scrollbar space-y-3">
-        <div class="flex items-center justify-between border-b border-stone-100 pb-2">
-          <h4 class="text-xs font-extrabold text-stone-800">📸 결산 이미지 저장 (${generated.length}장)</h4>
-          <button type="button" onclick="document.getElementById('modalAnnualPreview').classList.add('hidden')" class="bg-stone-100 hover:bg-rose-100 hover:text-rose-500 text-stone-500 px-2 py-1 rounded-lg text-[10px] font-bold">✕ 닫기</button>
-        </div>
+    if (resultsEl) {
+      resultsEl.innerHTML = `
         <p class="text-[10px] text-stone-500 bg-stone-50 p-2 rounded-xl border border-stone-200/70">
-          💡 폰에서는 여러 장 동시 저장이 차단될 수 있어요. 아래 버튼을 눌러 <b>한 장씩</b> 저장하거나 이미지를 꾹 눌러 저장해 주세요!
+          💡 총 <b>${generated.length}장</b> 완성 (${spec.label})! 아래에서 마음에 드는 이미지만 <b>한 장씩 저장</b>하거나 꾹 눌러 저장해 주세요.
         </p>
-        <div class="space-y-4">
-          ${generated.map((g, i) => `
-            <div class="bg-stone-50 p-2.5 rounded-xl border border-stone-200 space-y-2">
-              <img src="${g.dataUrl}" class="w-full rounded-lg border border-stone-200 shadow-2xs">
-              <button type="button" onclick="downloadAnnualSingleImage(${i})" class="w-full py-2 ${btnColor} text-white font-bold text-xs rounded-xl shadow-2xs transition">
-                📥 ${i + 1}번 이미지 저장 (${i + 1}/${generated.length})
-              </button>
+        ${generated.map((g, i) => `
+          <div class="bg-stone-50 p-2.5 rounded-xl border border-stone-200 space-y-2">
+            <div class="flex items-center justify-between text-[11px] font-bold text-stone-700 px-0.5">
+              <span>${escapeRecapHtml(g.label)}</span>
+              <span class="text-[10px] font-mono text-stone-400">${i + 1}/${generated.length}</span>
             </div>
-          `).join('')}
-        </div>
-      </div>
-    `;
+            <img src="${g.dataUrl}" class="w-full rounded-lg border border-stone-200 shadow-2xs">
+            <button type="button" onclick="downloadAnnualSingleImage(${i})" class="w-full py-2 ${theme.btnClass} text-white font-bold text-xs rounded-xl shadow-2xs transition">
+              📥 이 이미지 저장
+            </button>
+          </div>
+        `).join('')}
+      `;
+      resultsEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
   } catch (err) {
     console.error(err);
     alert('결산 이미지 생성 중 오류가 발생했어요.');
   } finally {
     if (btn) {
       btn.disabled = false;
-      btn.innerHTML = origBtnHtml;
+      btn.innerText = origTxt || '✨ 선택한 버전 이미지 만들기';
     }
   }
+}
+
+function exportAnnualStatsImages() {
+  openRecapStudioModal('year');
 }
 
 // =========================================================================
