@@ -9190,7 +9190,7 @@ function toggleBookExcludeWebNovel() {
   window.mingleBookExcludeWebNovel = next;
   if (typeof renderBookShelf === 'function') renderBookShelf();
   const sModal = document.getElementById('modalStatsSummary');
-  if (sModal && !sModal.classList.contains('hidden') && currentStatsDomain === 'book' && typeof  === 'function') {
+  if (sModal && !sModal.classList.contains('hidden') && currentStatsDomain === 'book' && typeof renderStatsSummaryModal === 'function') {
     renderStatsSummaryModal();
   }
   if (db) {
