@@ -8773,14 +8773,36 @@ const DEFAULT_BOOK_SOURCES_FALLBACK = ['구매·소장', '밀리의 서재', '�
 
 window.mingleBookSources = null;
 window.mingleBookSourcesFallback = [...DEFAULT_BOOK_SOURCES_FALLBACK];
+window.mingleBookCategories = null;
+window.mingleBookCategoriesFallback = ['소설·문학', '에세이·시', '인문·사회', '자기계발', '경제·경영', '과학·IT', '만화·그래픽', '웹소설'];
+window.mingleBookExcludeWebNovel = true;
 window.mingleBookTags = [];
 window.mingleBookTagsDocExists = false;
 window.mingleBookSelectedTags = [];
 window.mingleBookTagDropOpen = false;
 window.mingleBookTagManageEditIdx = null;
 window.mingleBookSourceManageEditIdx = null;
+window.mingleBookCategoryManageEditIdx = null;
 let bookMetaSubscribed = false;
 let lastRenderedBookSubSig = '';
+let lastRenderedBookCatSig = '';
+
+function isWebNovelBook(b) {
+  return Boolean(b && String(b.category || '').trim() === '웹소설');
+}
+
+function getBookSerialStatusBadgeHtml(status, size = 'xs') {
+  const clean = String(status || '').trim();
+  if (!clean) return '';
+  const pad = size === 'sm' ? 'text-[10px] px-1.5 py-0.5' : 'text-[9px] px-1.5 py-0.2';
+  const clsMap = {
+    '연재중': 'bg-sky-50 text-sky-800 border-sky-200',
+    '완결': 'bg-emerald-50 text-emerald-800 border-emerald-200',
+    '휴재': 'bg-stone-100 text-stone-600 border-stone-200'
+  };
+  const cls = clsMap[clean] || 'bg-stone-100 text-stone-600 border-stone-200';
+  return `<span class="border rounded font-bold shrink-0 ${pad} ${cls}">${escapeBookHtml(clean)}</span>`;
+}
 
 // 공용 나홀로 불판 캐시 & 상태 (독서 책장 · 콘텐츠 보관함 공용)
 window.mingleLiveThreadsCache = window.mingleLiveThreadsCache || {};
@@ -8901,9 +8923,13 @@ function getBookItemTags(b) {
   return Array.isArray(b.tagsList) ? parseBookTags(b.tagsList) : parseBookTags(b.tags);
 }
 
-function formatBookPositionUnit(val, format) {
+function formatBookPositionUnit(val, format, category = '') {
   const raw = String(val || '').trim();
   if (!raw) return '';
+  const effectiveCat = category || (document.getElementById('bookInputCategory')?.value || '');
+  if (effectiveCat === '웹소설' && /^\d+(\.\d+)?$/.test(raw)) {
+    return `${raw}화`;
+  }
   const isPercentType = format === '전자책' || format === '오디오북';
   if (/^\d+(\.\d+)?$/.test(raw)) {
     return isPercentType ? `${raw}%` : `p.${raw}`;
@@ -8913,19 +8939,28 @@ function formatBookPositionUnit(val, format) {
 
 function updateBookUnitPlaceholders() {
   const format = document.getElementById('bookInputFormat')?.value || '전자책';
-  const isPercentType = format === '전자책' || format === '오디오북';
-  const ph = isPercentType ? '42%' : 'p.42';
+  const category = document.getElementById('bookInputCategory')?.value || '';
+  const isWebNovel = category === '웹소설';
+  const isPercentType = !isWebNovel && (format === '전자책' || format === '오디오북');
+  const ph = isWebNovel ? '42화' : (isPercentType ? '42%' : 'p.42');
   document.querySelectorAll('.quote-page-input').forEach(inp => {
     inp.placeholder = ph;
     if (inp.value.trim()) {
-      inp.value = formatBookPositionUnit(inp.value, format);
+      inp.value = formatBookPositionUnit(inp.value, format, category);
     }
+  });
+  document.querySelectorAll('.edit-book-log-start').forEach(inp => {
+    inp.placeholder = isWebNovel ? '1화' : (isPercentType ? '15%' : 'p.12');
+  });
+  document.querySelectorAll('.edit-book-log-end').forEach(inp => {
+    inp.placeholder = isWebNovel ? '15화' : (isPercentType ? '42%' : 'p.45');
   });
 }
 
 function onBookQuotePosBlur(inputEl) {
   const format = document.getElementById('bookInputFormat')?.value || '전자책';
-  inputEl.value = formatBookPositionUnit(inputEl.value, format);
+  const category = document.getElementById('bookInputCategory')?.value || '';
+  inputEl.value = formatBookPositionUnit(inputEl.value, format, category);
 }
 
 function calcBookProgressPercent(b) {
@@ -8933,7 +8968,8 @@ function calcBookProgressPercent(b) {
   const logs = Array.isArray(b.history) ? b.history : [];
   if (logs.length === 0) return 0;
 
-  const isPercentType = b.format === '전자책' || b.format === '오디오북';
+  const isWebNovel = isWebNovelBook(b);
+  const isPercentType = !isWebNovel && (b.format === '전자책' || b.format === '오디오북');
   for (let i = 0; i < logs.length; i++) {
     const amt = String(logs[i].amount || '').trim();
     if (!amt) continue;
@@ -8943,7 +8979,7 @@ function calcBookProgressPercent(b) {
         const lastNum = parseFloat(m[m.length - 1]);
         if (!isNaN(lastNum)) return Math.min(100, Math.max(0, Math.round(lastNum)));
       }
-    } else if (!isPercentType && parseInt(b.totalPage, 10) > 0) {
+    } else if (!isWebNovel && !isPercentType && parseInt(b.totalPage, 10) > 0) {
       const nums = amt.match(/\d+/g);
       if (nums && nums.length > 0) {
         const currentP = parseInt(nums[nums.length - 1], 10);
@@ -9024,11 +9060,31 @@ function captureInitialBookSources() {
   window._bookInitialSourcesCaptured = true;
 }
 
+function captureInitialBookCategories() {
+  if (window._bookInitialCatsCaptured) return;
+  const sel = document.getElementById('bookInputCategory');
+  if (!sel) return;
+  const existing = Array.from(sel.options).map(o => o.value.trim()).filter(Boolean);
+  if (existing.length > 0) {
+    const merged = Array.from(new Set(existing));
+    if (!merged.includes('웹소설')) merged.push('웹소설');
+    window.mingleBookCategoriesFallback = merged;
+  }
+  window._bookInitialCatsCaptured = true;
+}
+
 function getBookSourcesList() {
   if (Array.isArray(window.mingleBookSources) && window.mingleBookSources.length > 0) {
     return window.mingleBookSources;
   }
   return window.mingleBookSourcesFallback || [...DEFAULT_BOOK_SOURCES_FALLBACK];
+}
+
+function getBookCategoriesList() {
+  if (Array.isArray(window.mingleBookCategories) && window.mingleBookCategories.length > 0) {
+    return window.mingleBookCategories;
+  }
+  return window.mingleBookCategoriesFallback || ['소설·문학', '에세이·시', '인문·사회', '자기계발', '경제·경영', '과학·IT', '만화·그래픽', '웹소설'];
 }
 
 function getBookTagPool() {
@@ -9042,6 +9098,7 @@ function getBookTagPool() {
 
 function subscribeBookMetaSettings() {
   captureInitialBookSources();
+  captureInitialBookCategories();
   if (!db || bookMetaSubscribed) return;
   bookMetaSubscribed = true;
 
@@ -9056,6 +9113,30 @@ function subscribeBookMetaSettings() {
       syncBookSourceFilterBar(true);
       renderBookSourceManageModal();
     }, err => console.error('독서 경로 구독 오류:', err));
+
+  db.collection('app_settings').doc('book_categories')
+    .onSnapshot(doc => {
+      if (doc.exists && Array.isArray(doc.data()?.categories) && doc.data().categories.length > 0) {
+        window.mingleBookCategories = doc.data().categories;
+      } else {
+        window.mingleBookCategories = [...getBookCategoriesList()];
+      }
+      syncBookCategorySelectOptions();
+      syncBookCategoryFilterBar(true);
+      renderBookCategoryManageModal();
+    }, err => console.error('독서 분야 구독 오류:', err));
+
+  db.collection('app_settings').doc('book_prefs')
+    .onSnapshot(doc => {
+      if (doc.exists && typeof doc.data()?.excludeWebNovel === 'boolean') {
+        window.mingleBookExcludeWebNovel = doc.data().excludeWebNovel;
+      }
+      if (typeof renderBookShelf === 'function') renderBookShelf();
+      const sModal = document.getElementById('modalStatsSummary');
+      if (sModal && !sModal.classList.contains('hidden') && currentStatsDomain === 'book' && typeof renderStatsSummaryModal === 'function') {
+        renderStatsSummaryModal();
+      }
+    }, err => console.error('독서 설정 구독 오류:', err));
 
   db.collection('app_settings').doc('book_tags')
     .onSnapshot(doc => {
@@ -9083,6 +9164,17 @@ function saveBookSourcesToFirebase(nextList) {
   }
 }
 
+function saveBookCategoriesToFirebase(nextList) {
+  window.mingleBookCategories = nextList;
+  syncBookCategorySelectOptions();
+  syncBookCategoryFilterBar(true);
+  renderBookCategoryManageModal();
+  if (typeof renderBookShelf === 'function') renderBookShelf();
+  if (db) {
+    db.collection('app_settings').doc('book_categories').set({ categories: nextList }, { merge: true }).catch(console.error);
+  }
+}
+
 function saveBookTagsToFirebase(nextList) {
   window.mingleBookTagsDocExists = true;
   window.mingleBookTags = nextList;
@@ -9093,12 +9185,294 @@ function saveBookTagsToFirebase(nextList) {
   }
 }
 
+function toggleBookExcludeWebNovel() {
+  const next = !window.mingleBookExcludeWebNovel;
+  window.mingleBookExcludeWebNovel = next;
+  if (typeof renderBookShelf === 'function') renderBookShelf();
+  const sModal = document.getElementById('modalStatsSummary');
+  if (sModal && !sModal.classList.contains('hidden') && currentStatsDomain === 'book' && typeof  === 'function') {
+    renderStatsSummaryModal();
+  }
+  if (db) {
+    db.collection('app_settings').doc('book_prefs').set({ excludeWebNovel: next }, { merge: true }).catch(console.error);
+  }
+}
+
+// ── 독서 분야 드롭다운 · 필터 바 · 관리 모달 · 웹소설 연재 상태 ──
+function injectBookCategoryManageButton() {
+  const sel = document.getElementById('bookInputCategory');
+  if (!sel || document.getElementById('btnOpenBookCategoryManage')) return;
+
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.id = 'btnOpenBookCategoryManage';
+  btn.onclick = openBookCategoryManageModal;
+  btn.title = '독서 분야 추가·수정·삭제';
+  btn.className = 'px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-[10px] font-bold shrink-0 transition';
+  btn.innerText = '⚙️';
+
+  const parent = sel.parentElement;
+  if (!parent) return;
+
+  const wrap = document.createElement('div');
+  wrap.className = 'flex items-center gap-1 w-full';
+  parent.insertBefore(wrap, sel);
+  sel.classList.add('flex-1', 'min-w-0');
+  wrap.appendChild(sel);
+  wrap.appendChild(btn);
+
+  if (sel.dataset.mlCatChangeBound !== '1') {
+    sel.dataset.mlCatChangeBound = '1';
+    sel.addEventListener('change', () => {
+      syncBookSerialStatusVisibility();
+      updateBookUnitPlaceholders();
+    });
+  }
+}
+
+function injectBookSerialStatusField() {
+  if (document.getElementById('bookSerialStatusWrap')) return;
+  const sel = document.getElementById('bookInputCategory');
+  if (!sel) return;
+  const anchor = sel.closest('.grid') || sel.parentElement;
+  if (!anchor || !anchor.parentElement) return;
+
+  const wrap = document.createElement('div');
+  wrap.id = 'bookSerialStatusWrap';
+  wrap.className = 'hidden bg-sky-50/70 border border-sky-200/80 rounded-xl px-3 py-2 flex items-center justify-between gap-2';
+  wrap.innerHTML = `
+    <label for="bookInputSerialStatus" class="text-[10px] font-bold text-sky-900 shrink-0">📕 웹소설 연재 상태</label>
+    <select id="bookInputSerialStatus" class="bg-white border border-sky-200 rounded-lg px-2 py-1 text-[11px] font-bold text-stone-700 focus:outline-none">
+      <option value="">미지정</option>
+      <option value="연재중">📝 연재중</option>
+      <option value="완결">✅ 완결</option>
+      <option value="휴재">⏸️ 휴재</option>
+    </select>
+  `;
+  if (anchor.nextSibling) anchor.parentElement.insertBefore(wrap, anchor.nextSibling);
+  else anchor.parentElement.appendChild(wrap);
+}
+
+function syncBookSerialStatusVisibility() {
+  const wrap = document.getElementById('bookSerialStatusWrap');
+  if (!wrap) return;
+  const cat = document.getElementById('bookInputCategory')?.value || '';
+  wrap.classList.toggle('hidden', cat !== '웹소설');
+}
+
+function syncBookCategorySelectOptions(preferredValue = null) {
+  const sel = document.getElementById('bookInputCategory');
+  if (!sel) return;
+  const cats = getBookCategoriesList();
+  const currentVal = preferredValue !== null ? preferredValue : sel.value;
+  const options = [...cats];
+  if (currentVal && !options.includes(currentVal)) options.push(currentVal);
+  sel.innerHTML = options.map(cat => `<option value="${escapeBookHtml(cat)}">${escapeBookHtml(cat)}</option>`).join('');
+  if (currentVal && options.includes(currentVal)) sel.value = currentVal;
+  else if (options.length > 0) sel.value = options[0];
+  syncBookSerialStatusVisibility();
+}
+
+function syncBookCategoryFilterBar(force = false) {
+  const container = document.querySelector('#drawerBookModule .book-cat-btn, #drawerBookModule button[onclick^="filterBookCategory"]')?.parentElement;
+  if (!container) return;
+
+  const cats = getBookCategoriesList();
+  const sig = `${currentBookCategoryFilter}|${cats.join('||')}`;
+  if (!force && lastRenderedBookCatSig === sig) return;
+  lastRenderedBookCatSig = sig;
+
+  const chipCls = (active) => active
+    ? 'book-cat-btn px-2.5 py-1 rounded-full bg-stone-800 text-white font-bold whitespace-nowrap shrink-0'
+    : 'book-cat-btn px-2.5 py-1 rounded-full bg-stone-100 text-stone-600 font-medium whitespace-nowrap shrink-0';
+
+  const allHtml = `<button type="button" data-cat="전체" onclick="filterBookCategory(this.dataset.cat)" class="${chipCls(currentBookCategoryFilter === '전체' || currentBookCategoryFilter === 'all')}">전체</button>`;
+  const itemsHtml = cats.map(cat =>
+    `<button type="button" data-cat="${escapeBookHtml(cat)}" onclick="filterBookCategory(this.dataset.cat)" class="${chipCls(currentBookCategoryFilter === cat)}">${escapeBookHtml(cat)}</button>`
+  ).join('');
+  const manageHtml = `<button type="button" onclick="openBookCategoryManageModal()" class="px-2 py-1 rounded-full bg-white hover:bg-emerald-50 text-stone-500 hover:text-emerald-900 border border-stone-200 text-[10px] font-bold whitespace-nowrap shrink-0 transition" title="분야 관리">⚙️ 분야</button>`;
+
+  container.innerHTML = allHtml + itemsHtml + manageHtml;
+}
+
+function openBookCategoryManageModal() {
+  subscribeBookMetaSettings();
+  window.mingleBookCategoryManageEditIdx = null;
+  let modal = document.getElementById('modalBookCategoryManage');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'modalBookCategoryManage';
+    document.body.appendChild(modal);
+  }
+  modal.className = 'fixed inset-0 z-[110] bg-black/45 backdrop-blur-xs flex items-center justify-center p-4';
+  modal.classList.remove('hidden');
+  renderBookCategoryManageModal();
+}
+
+function closeBookCategoryManageModal() {
+  window.mingleBookCategoryManageEditIdx = null;
+  document.getElementById('modalBookCategoryManage')?.classList.add('hidden');
+}
+
+function renderBookCategoryManageModal() {
+  const modal = document.getElementById('modalBookCategoryManage');
+  if (!modal || modal.classList.contains('hidden')) return;
+
+  const list = getBookCategoriesList();
+  const editIdx = window.mingleBookCategoryManageEditIdx;
+
+  modal.innerHTML = `
+    <div class="bg-white rounded-2xl w-full max-w-sm p-4 shadow-2xl border border-emerald-200/90 space-y-3 max-h-[84vh] flex flex-col overflow-hidden">
+      <div class="flex items-center justify-between border-b border-stone-100 pb-2.5 shrink-0">
+        <h4 class="text-xs font-bold text-stone-800">📚 독서 분야 관리</h4>
+        <button type="button" onclick="closeBookCategoryManageModal()" class="bg-stone-100 hover:bg-rose-100 hover:text-rose-500 text-stone-500 px-2 py-1 rounded-lg text-xs font-bold transition">✕</button>
+      </div>
+
+      <div class="flex gap-1.5 shrink-0">
+        <input type="text" id="newBookCategoryInput" placeholder="예: 웹소설, 추리·미스터리, 예술" onkeydown="if(event.key==='Enter'){event.preventDefault();addBookCategoryItem();}" class="flex-1 bg-stone-50 border border-stone-200 rounded-xl px-3 py-1.5 text-xs focus:outline-none focus:border-emerald-400">
+        <button type="button" onclick="addBookCategoryItem()" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-xl text-xs font-bold shrink-0">추가</button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto no-scrollbar space-y-1.5">
+        ${list.map((cat, idx) => {
+          if (editIdx === idx) {
+            return `
+              <div class="p-2 rounded-xl bg-emerald-50 border border-emerald-300 space-y-1.5 text-xs">
+                <div class="flex items-center gap-1.5">
+                  <input type="text" id="editBookCategoryInput_${idx}" value="${escapeBookHtml(cat)}" onkeydown="if(event.key==='Enter'){event.preventDefault();saveEditBookCategoryItem(${idx});}" class="flex-1 bg-white border border-emerald-300 rounded-lg px-2 py-1 text-xs font-bold text-stone-800 focus:outline-none">
+                  <button type="button" onclick="saveEditBookCategoryItem(${idx})" class="bg-stone-800 text-white px-2 py-1 rounded-lg text-[10px] font-bold shrink-0">저장</button>
+                  <button type="button" onclick="cancelEditBookCategoryItem()" class="bg-white border border-stone-200 text-stone-500 px-2 py-1 rounded-lg text-[10px] font-bold shrink-0">취소</button>
+                </div>
+                <label class="flex items-center gap-1.5 text-[10px] text-emerald-900 cursor-pointer">
+                  <input type="checkbox" id="syncRenameBookCategoryChk" checked class="rounded accent-emerald-600 w-3 h-3">
+                  <span>이미 등록된 도서의 분야명도 함께 변경</span>
+                </label>
+              </div>
+            `;
+          }
+          return `
+            <div class="flex items-center justify-between gap-2 p-2 rounded-xl bg-stone-50 border border-stone-200/70 text-xs">
+              <span class="font-bold text-stone-700 truncate flex-1">${cat === '웹소설' ? '📕 ' : ''}${escapeBookHtml(cat)}</span>
+              <div class="flex items-center gap-1 shrink-0">
+                <button type="button" onclick="moveBookCategoryItem(${idx}, -1)" class="text-stone-400 hover:text-stone-700 px-1 text-[10px]" title="위로">▲</button>
+                <button type="button" onclick="moveBookCategoryItem(${idx}, 1)" class="text-stone-400 hover:text-stone-700 px-1 text-[10px]" title="아래로">▼</button>
+                <button type="button" onclick="startEditBookCategoryItem(${idx})" class="text-stone-400 hover:text-amber-600 px-1 text-[11px]" title="수정">✏️</button>
+                <button type="button" onclick="deleteBookCategoryItem(${idx})" class="text-stone-300 hover:text-rose-500 px-1 text-xs font-bold" title="삭제">✕</button>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+
+      <p class="text-[10px] text-stone-400 pt-1 border-t border-stone-100 leading-relaxed shrink-0">
+        💡 <b>웹소설</b> 분야를 고르면 연재중·완결 구분과 통계 제외 토글이 자동으로 연결돼요. 삭제해도 기존 도서의 분야 표시는 유지돼요.
+      </p>
+    </div>
+  `;
+
+  if (editIdx !== null) {
+    setTimeout(() => {
+      const el = document.getElementById(`editBookCategoryInput_${editIdx}`);
+      if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+    }, 20);
+  }
+}
+
+function addBookCategoryItem() {
+  const inp = document.getElementById('newBookCategoryInput');
+  const val = inp ? inp.value.trim() : '';
+  if (!val) return;
+  const list = [...getBookCategoriesList()];
+  if (list.includes(val)) {
+    alert('이미 등록된 분야예요!');
+    return;
+  }
+  inp.value = '';
+  saveBookCategoriesToFirebase([...list, val]);
+}
+
+function moveBookCategoryItem(idx, delta) {
+  const list = [...getBookCategoriesList()];
+  const target = idx + delta;
+  if (target < 0 || target >= list.length) return;
+  const tmp = list[idx];
+  list[idx] = list[target];
+  list[target] = tmp;
+  window.mingleBookCategoryManageEditIdx = null;
+  saveBookCategoriesToFirebase(list);
+}
+
+function startEditBookCategoryItem(idx) {
+  window.mingleBookCategoryManageEditIdx = idx;
+  renderBookCategoryManageModal();
+}
+
+function cancelEditBookCategoryItem() {
+  window.mingleBookCategoryManageEditIdx = null;
+  renderBookCategoryManageModal();
+}
+
+function saveEditBookCategoryItem(idx) {
+  const inp = document.getElementById(`editBookCategoryInput_${idx}`);
+  const syncChk = document.getElementById('syncRenameBookCategoryChk');
+  const nextVal = inp ? inp.value.trim() : '';
+  if (!nextVal) {
+    alert('분야 이름을 입력해주세요!');
+    inp?.focus();
+    return;
+  }
+  const list = [...getBookCategoriesList()];
+  const oldVal = list[idx];
+  if (oldVal !== nextVal && list.includes(nextVal)) {
+    alert('이미 존재하는 분야 이름이에요!');
+    return;
+  }
+
+  list[idx] = nextVal;
+  window.mingleBookCategoryManageEditIdx = null;
+  if (currentBookCategoryFilter === oldVal) currentBookCategoryFilter = nextVal;
+
+  const sel = document.getElementById('bookInputCategory');
+  const prevSel = sel ? sel.value : '';
+  saveBookCategoriesToFirebase(list);
+  if (prevSel === oldVal && sel) sel.value = nextVal;
+
+  if (syncChk && syncChk.checked && oldVal !== nextVal) {
+    const books = [...getBooksMaster()];
+    let changed = false;
+    books.forEach(b => {
+      if (b.category === oldVal) {
+        b.category = nextVal;
+        changed = true;
+      }
+    });
+    if (changed) saveBooksMaster(books);
+  }
+}
+
+function deleteBookCategoryItem(idx) {
+  const list = [...getBookCategoriesList()];
+  if (list.length <= 1) {
+    alert('최소 1개 이상의 분야는 남겨두어야 해요!');
+    return;
+  }
+  const removed = list[idx];
+  if (!confirm(`'${removed}' 분야를 목록에서 삭제할까요?\n(기존 도서의 분야 표시는 유지돼요.)`)) return;
+  list.splice(idx, 1);
+  if (currentBookCategoryFilter === removed) currentBookCategoryFilter = '전체';
+  window.mingleBookCategoryManageEditIdx = null;
+  saveBookCategoriesToFirebase(list);
+}
+
 window.addEventListener('DOMContentLoaded', () => {
   setTimeout(() => {
     subscribeBookMetaSettings();
     injectBookSourceManageButton();
+    injectBookCategoryManageButton();
+    injectBookSerialStatusField();
     initBookTagsPickerUI();
     syncBookSourceFilterBar(true);
+    syncBookCategoryFilterBar(true);
     ensureBookSearchBar();
   }, 350);
 });
@@ -9967,10 +10341,11 @@ function commentMatchesLiveThreadFilter(c, ctx) {
   return false;
 }
 
-function formatLiveThreadMarkerInput(el, markerType, format) {
+function formatLiveThreadMarkerInput(el, markerType, format, category = '') {
   if (!el) return;
   if (markerType === 'book') {
-    el.value = formatBookPositionUnit(el.value, format || '종이책');
+    const effCat = category || (window.activeLiveThreadCtx && window.activeLiveThreadCtx.category) || '';
+    el.value = formatBookPositionUnit(el.value, format || '종이책', effCat);
   }
 }
 
@@ -10008,6 +10383,7 @@ function openBookLiveThreadForLog(bookId, logIdx) {
     subtitle: '📚 통합 독서 불판',
     markerType: 'book',
     format: book.format || '종이책',
+    category: book.category || '',
     selectedTag: String(log.id),
     selectedTagLabel: label,
     filterActive: true
@@ -10024,6 +10400,7 @@ function openBookLiveThreadAll(bookId) {
     subtitle: '📚 통합 독서 불판',
     markerType: 'book',
     format: book.format || '종이책',
+    category: book.category || '',
     selectedTag: '',
     selectedTagLabel: '',
     filterActive: false
@@ -10110,6 +10487,7 @@ function openLiveThreadModal(ctx) {
     subtitle: ctx.subtitle || '',
     markerType: ctx.markerType || (ctx.domain === 'book' ? 'book' : 'media'),
     format: ctx.format || '종이책',
+    category: ctx.category || '',
     selectedTag: ctx.selectedTag || '',
     selectedTagLabel: ctx.selectedTagLabel || ctx.selectedTag || '',
     filterActive: Boolean(ctx.filterActive && ctx.selectedTag)
@@ -10125,8 +10503,10 @@ function openLiveThreadModal(ctx) {
   }
 
   const isBook = window.activeLiveThreadCtx.markerType === 'book';
-  const isPct = isBook && (window.activeLiveThreadCtx.format === '전자책' || window.activeLiveThreadCtx.format === '오디오북');
-  const markerPh = isPct ? '진행률 42%' : '쪽수 p.52';
+  const isWebNovel = isBook && window.activeLiveThreadCtx.category === '웹소설';
+  const isPct = isBook && !isWebNovel && (window.activeLiveThreadCtx.format === '전자책' || window.activeLiveThreadCtx.format === '오디오북');
+  const markerPh = isWebNovel ? '화수 42화' : (isPct ? '진행률 42%' : '쪽수 p.52');
+
 
   modal.className = 'fixed inset-0 z-[115] bg-black/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4';
   modal.innerHTML = `
@@ -10688,7 +11068,7 @@ function matchesBookSearch(b, qLower) {
   if (!qLower) return true;
   const tags = getBookItemTags(b);
   const fields = [
-    b.title, b.author, b.publisher, b.category, b.format, b.source,
+    b.title, b.author, b.publisher, b.category, b.serialStatus, b.format, b.source,
     tags.join(' '), b.intro, b.review, b.startDate, b.endDate
   ];
   if (fields.some(f => String(f || '').toLowerCase().includes(qLower))) return true;
@@ -10710,12 +11090,7 @@ function matchesBookSearch(b, qLower) {
 
 function filterBookCategory(cat) {
   currentBookCategoryFilter = cat || '전체';
-  document.querySelectorAll('#drawerBookModule button[onclick^="filterBookCategory"]').forEach(btn => {
-    const isMatch = (btn.getAttribute('onclick') || '').includes(`'${currentBookCategoryFilter}'`);
-    btn.className = isMatch
-      ? 'px-2.5 py-1 rounded-full bg-stone-800 text-white font-bold whitespace-nowrap shrink-0'
-      : 'px-2.5 py-1 rounded-full bg-stone-100 text-stone-600 font-medium whitespace-nowrap shrink-0';
-  });
+  syncBookCategoryFilterBar(true);
   renderBookShelf();
 }
 
@@ -10742,6 +11117,7 @@ function renderBookShelf() {
 
   subscribeBookMetaSettings();
   syncBookSourceFilterBar(false);
+  syncBookCategoryFilterBar(false);
   ensureBookSearchBar();
 
   const books = getBooksMaster();
@@ -10762,13 +11138,15 @@ function renderBookShelf() {
     db.collection('drawer_book').doc('master').set({ books }).catch(console.error);
   }
 
-  // 📊 상단 미니 통계: 연간/월간 모두 완독일(endDate) 기준 N권!
+  // 📊 상단 미니 통계: 웹소설 제외 설정 반영 (목록 필터와는 별개)
+  const webNovelCount = books.filter(b => isWebNovelBook(b)).length;
+  const statsPool = window.mingleBookExcludeWebNovel ? books.filter(b => !isWebNovelBook(b)) : books;
   const thisYear = currentDate.slice(0, 4);
   const thisMonth = currentDate.slice(0, 7);
-  const completedThisYear = books.filter(b => b.status === 'completed' && Boolean(b.endDate && String(b.endDate).startsWith(thisYear))).length;
-  const completedThisMonth = books.filter(b => b.status === 'completed' && Boolean(b.endDate && String(b.endDate).startsWith(thisMonth))).length;
+  const completedThisYear = statsPool.filter(b => b.status === 'completed' && Boolean(b.endDate && String(b.endDate).startsWith(thisYear))).length;
+  const completedThisMonth = statsPool.filter(b => b.status === 'completed' && Boolean(b.endDate && String(b.endDate).startsWith(thisMonth))).length;
 
-  const ratedBooks = books.filter(b => (b.status === 'completed' || b.status === 'stopped') && parseFloat(b.rating) > 0);
+  const ratedBooks = statsPool.filter(b => (b.status === 'completed' || b.status === 'stopped') && parseFloat(b.rating) > 0);
   const avgRating = ratedBooks.length > 0
     ? (ratedBooks.reduce((acc, cur) => acc + parseFloat(cur.rating), 0) / ratedBooks.length).toFixed(1)
     : '0.0';
@@ -10785,6 +11163,28 @@ function renderBookShelf() {
     }
   }
   if (elAvg) elAvg.innerText = `⭐ ${avgRating}`;
+
+  // 웹소설이 1권 이상 있거나 제외가 해제된 경우에만 얇은 토글 칩 표시 (깔끔함 유지)
+  const statsGrid = elYear ? elYear.closest('.grid') : null;
+  if (statsGrid && statsGrid.parentElement) {
+    let toggleWrap = document.getElementById('bookMiniStatsExcludeWrap');
+    if (!toggleWrap) {
+      toggleWrap = document.createElement('div');
+      toggleWrap.id = 'bookMiniStatsExcludeWrap';
+      statsGrid.parentElement.insertBefore(toggleWrap, statsGrid.nextSibling);
+    }
+    if (webNovelCount > 0 || !window.mingleBookExcludeWebNovel) {
+      toggleWrap.className = 'flex justify-end mt-1 px-0.5';
+      toggleWrap.innerHTML = `
+        <button type="button" onclick="toggleBookExcludeWebNovel()" class="text-[9px] font-bold px-2 py-0.5 rounded-full border transition ${window.mingleBookExcludeWebNovel ? 'bg-stone-50 text-stone-500 border-stone-200 hover:bg-emerald-50 hover:text-emerald-800' : 'bg-sky-50 text-sky-800 border-sky-200 hover:bg-sky-100'}">
+          ${window.mingleBookExcludeWebNovel ? '통계: 웹소설 제외 · 포함하기' : '통계: 웹소설 포함 · 제외하기'}
+        </button>
+      `;
+    } else {
+      toggleWrap.className = 'hidden';
+      toggleWrap.innerHTML = '';
+    }
+  }
 
   // 분야 + 형태/경로 + 태그 + 통합 검색 동시 조합 필터
   const qLower = currentBookSearchQuery.trim().toLowerCase();
@@ -10878,11 +11278,11 @@ function renderBookShelf() {
     const rereadBadge = parseInt(b.reread, 10) >= 2
       ? `<span class="text-[9px] bg-purple-50 text-purple-700 border border-purple-200 px-1 rounded font-bold">🔁${b.reread}회독</span>`
       : '';
+    const serialBadge = isWebNovelBook(b) ? getBookSerialStatusBadgeHtml(b.serialStatus, 'xs') : '';
     const liveTotal = getItemTotalLiveThreadCount('book', b.id);
     const liveBadge = liveTotal > 0
       ? `<span class="text-[10px] bg-orange-50 border border-orange-200 px-1 py-0.2 rounded leading-none shrink-0" title="불판 기록 있음">🔥</span>`
       : '';
-
 
     const authorPubText = [b.author, b.publisher].filter(Boolean).join(' · ');
 
@@ -10908,7 +11308,7 @@ function renderBookShelf() {
           ${coverSrc
             ? `<img src="${escapeBookHtml(coverSrc)}" referrerpolicy="no-referrer" data-orig-src="${escapeBookHtml(coverSrc)}" class="absolute inset-0 w-full h-full object-cover blur-[3px] opacity-35 scale-110 pointer-events-none" onerror="handleCoverImgError(this)">
                <img src="${escapeBookHtml(coverSrc)}" referrerpolicy="no-referrer" data-orig-src="${escapeBookHtml(coverSrc)}" class="relative z-10 w-full h-full object-contain" onerror="handleCoverImgError(this)">`
-            : `<span class="text-lg">📖</span>`}
+            : `<span class="text-lg">${isWebNovelBook(b) ? '📕' : '📖'}</span>`}
         </div>
         <div class="flex-1 min-w-0 flex flex-col justify-between gap-1">
           <div class="flex items-center justify-between gap-1">
@@ -10916,7 +11316,8 @@ function renderBookShelf() {
             <div class="flex items-center gap-1 shrink-0">${liveBadge}${statusBadges[b.status] || statusBadges.reading}</div>
           </div>
           <div class="flex items-center gap-1 flex-wrap text-[10px] text-stone-500">
-            ${b.category ? `<span class="bg-stone-100 px-1.5 py-0.2 rounded font-medium">${escapeBookHtml(b.category)}</span>` : ''}
+            ${b.category ? `<span class="${isWebNovelBook(b) ? 'bg-sky-50 text-sky-800' : 'bg-stone-100'} px-1.5 py-0.2 rounded font-medium">${escapeBookHtml(b.category)}</span>` : ''}
+            ${serialBadge}
             ${b.format ? `<span class="bg-teal-50 text-teal-800 px-1.5 py-0.2 rounded font-semibold">${escapeBookHtml(b.format)}</span>` : ''}
             ${b.source ? `<span class="bg-amber-50/80 text-amber-800 px-1.5 py-0.2 rounded font-medium">${escapeBookHtml(b.source)}</span>` : ''}
             ${authorPubText ? `<span class="text-stone-500 truncate max-w-[130px]">${escapeBookHtml(authorPubText)}</span>` : ''}
@@ -10936,11 +11337,11 @@ function renderBookShelf() {
             <span>
               ${isFinished
                 ? (ratingVal > 0 ? `<span class="text-amber-500 font-medium">${getRatingStars(ratingVal)} ${ratingVal.toFixed(1)}</span>` : '<span class="text-stone-300">별점 미등록</span>')
-                : (b.totalPage && progressPct === 0 ? `<span class="text-stone-400 font-mono">총 ${escapeBookHtml(b.totalPage)}p</span>` : '')}
+                : (b.totalPage && progressPct === 0 ? `<span class="text-stone-400 font-mono">총 ${escapeBookHtml(b.totalPage)}${isWebNovelBook(b) ? '화' : 'p'}</span>` : '')}
             </span>
             ${latestLog
               ? `<span class="text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded font-semibold truncate max-w-[115px]">최근: ${escapeBookHtml(latestLog.amount || '독서')}</span>`
-              : (isFinished && b.totalPage ? `<span class="text-stone-400 font-mono">${escapeBookHtml(b.totalPage)}p</span>` : '')}
+              : (isFinished && b.totalPage ? `<span class="text-stone-400 font-mono">${escapeBookHtml(b.totalPage)}${isWebNovelBook(b) ? '화' : 'p'}</span>` : '')}
           </div>
         </div>
       </div>
@@ -11061,9 +11462,9 @@ async function downloadBookCover(id) {
 }
 
 // 📖 독서 책장: 감상 전용 모달 (전체 불판 + 기록별 불판 탑재)
-function formatBookRangeAmount(startVal, endVal, format) {
-  const s = formatBookPositionUnit(startVal, format);
-  const e = formatBookPositionUnit(endVal, format);
+function formatBookRangeAmount(startVal, endVal, format, category = '') {
+  const s = formatBookPositionUnit(startVal, format, category);
+  const e = formatBookPositionUnit(endVal, format, category);
   if (s && e) return s === e ? s : `${s} ~ ${e}`;
   return s || e || '';
 }
@@ -11093,6 +11494,8 @@ function openBookViewModal(id) {
     stopped: '<span class="bg-rose-50 text-rose-800 border border-rose-200 text-[10px] px-2 py-0.5 rounded font-bold">⏸️ 보류·중단</span>'
   };
 
+  const isWebNovel = isWebNovelBook(b);
+  const serialBadge = isWebNovel ? getBookSerialStatusBadgeHtml(b.serialStatus, 'sm') : '';
   const totalLiveCnt = getItemTotalLiveThreadCount('book', b.id);
 
   const logs = b.history || [];
@@ -11120,7 +11523,7 @@ function openBookViewModal(id) {
   }).join('') : '<p class="text-[11px] text-stone-400 py-3 text-center">아직 기록된 독서 진도가 없어요 📖</p>';
 
   const quotesHtml = (Array.isArray(b.quotes) && b.quotes.length > 0) ? b.quotes.map(q => {
-    const pos = formatBookPositionUnit(q.page, b.format || '종이책');
+    const pos = formatBookPositionUnit(q.page, b.format || '종이책', b.category || '');
     return `
       <div class="pb-2.5 mb-2.5 border-b border-dashed border-amber-200/80 last:border-b-0 last:pb-0 last:mb-0 space-y-1">
         <div class="flex items-center gap-1.5">
@@ -11138,9 +11541,11 @@ function openBookViewModal(id) {
   const tags = getBookItemTags(b);
   const authorPubText = [b.author, b.publisher].filter(Boolean).join(' · ');
   const bookFmt = b.format || '종이책';
-  const isPercentType = bookFmt === '전자책' || bookFmt === '오디오북';
-  const startPh = isPercentType ? '15%' : 'p.12';
-  const endPh = isPercentType ? '42%' : 'p.45';
+  const bookCat = b.category || '';
+  const isPercentType = !isWebNovel && (bookFmt === '전자책' || bookFmt === '오디오북');
+  const unitLabel = isWebNovel ? '📕 읽은 화수:' : (isPercentType ? '📱 진행률(%):' : '📖 읽은 쪽수:');
+  const startPh = isWebNovel ? '1화' : (isPercentType ? '15%' : 'p.12');
+  const endPh = isWebNovel ? '15화' : (isPercentType ? '42%' : 'p.45');
 
   modalEl.className = 'fixed inset-0 z-[80] bg-black/40 backdrop-blur-xs flex items-center justify-center p-4';
   modalEl.innerHTML = `
@@ -11160,20 +11565,21 @@ function openBookViewModal(id) {
       <!-- 도서 헤더 -->
       <div class="flex gap-3.5 items-start pb-3 border-b border-stone-100">
         <div class="w-20 h-28 rounded-lg border border-stone-200 shadow-sm shrink-0 overflow-hidden bg-stone-100 flex items-center justify-center">
-          ${coverSrc ? `<img src="${escapeBookHtml(coverSrc)}" referrerpolicy="no-referrer" data-orig-src="${escapeBookHtml(coverSrc)}" class="w-full h-full object-cover" onerror="handleCoverImgError(this)">` : `<span class="text-2xl">📖</span>`}
+          ${coverSrc ? `<img src="${escapeBookHtml(coverSrc)}" referrerpolicy="no-referrer" data-orig-src="${escapeBookHtml(coverSrc)}" class="w-full h-full object-cover" onerror="handleCoverImgError(this)">` : `<span class="text-2xl">${isWebNovel ? '📕' : '📖'}</span>`}
         </div>
         <div class="flex-1 space-y-1.5 min-w-0">
           <div class="flex flex-wrap gap-1">
             ${statusBadges[b.status] || statusBadges.reading}
+            ${serialBadge}
             ${b.format ? `<span class="bg-teal-50 text-teal-800 border border-teal-200 text-[10px] px-1.5 py-0.5 rounded font-bold">${escapeBookHtml(b.format)}</span>` : ''}
             ${b.source ? `<span class="bg-amber-50 text-amber-800 border border-amber-200 text-[10px] px-1.5 py-0.5 rounded font-medium">${escapeBookHtml(b.source)}</span>` : ''}
             ${parseInt(b.reread, 10) >= 2 ? `<span class="bg-purple-50 text-purple-700 border border-purple-200 text-[10px] px-1.5 py-0.5 rounded font-bold">🔁${b.reread}회독</span>` : ''}
           </div>
           <h4 class="font-bold text-sm text-stone-800 leading-snug break-words">${escapeBookHtml(b.title)}</h4>
           <div class="flex items-center gap-1 flex-wrap text-[10px] text-stone-500">
-            ${b.category ? `<span class="bg-stone-100 px-1.5 py-0.5 rounded font-medium">${escapeBookHtml(b.category)}</span>` : ''}
+            ${b.category ? `<span class="${isWebNovel ? 'bg-sky-50 text-sky-800' : 'bg-stone-100'} px-1.5 py-0.5 rounded font-medium">${escapeBookHtml(b.category)}</span>` : ''}
             ${authorPubText ? `<span class="font-medium text-stone-600">${escapeBookHtml(authorPubText)}</span>` : ''}
-            ${b.totalPage ? `<span class="text-stone-400 font-mono">(${escapeBookHtml(b.totalPage)}p)</span>` : ''}
+            ${b.totalPage ? `<span class="text-stone-400 font-mono">(${escapeBookHtml(b.totalPage)}${isWebNovel ? '화' : 'p'})</span>` : ''}
           </div>
           ${ratingVal > 0 ? `<div class="text-[11px] text-amber-500 font-bold">${getRatingStars(ratingVal)} <span class="text-stone-400">${ratingVal.toFixed(1)}</span></div>` : ''}
           ${(b.startDate || b.endDate) ? `<div class="text-[10px] text-stone-400 font-mono">📅 ${escapeBookHtml(b.startDate || '')}${b.endDate ? ' ~ ' + escapeBookHtml(b.endDate) : ''}</div>` : ''}
@@ -11224,10 +11630,10 @@ function openBookViewModal(id) {
             <input type="date" id="bookLogDate" value="${currentDate}" class="flex-1 bg-white border border-emerald-200/80 rounded-lg px-2 py-1 text-[11px] text-stone-700">
           </div>
           <div class="flex items-center gap-1.5 text-[10px] text-stone-500">
-            <span>${isPercentType ? '📱 진행률(%):' : '📖 읽은 쪽수:'}</span>
-            <input type="text" inputmode="decimal" id="bookLogStartAmt" placeholder="${startPh}" onblur="this.value = formatBookPositionUnit(this.value, '${escapeBookJs(bookFmt)}')" class="w-16 bg-white border border-emerald-200/80 rounded-lg px-1.5 py-1 text-center font-mono text-[11px] text-stone-800">
+            <span>${unitLabel}</span>
+            <input type="text" inputmode="decimal" id="bookLogStartAmt" placeholder="${startPh}" onblur="this.value = formatBookPositionUnit(this.value, '${escapeBookJs(bookFmt)}', '${escapeBookJs(bookCat)}')" class="w-16 bg-white border border-emerald-200/80 rounded-lg px-1.5 py-1 text-center font-mono text-[11px] text-stone-800">
             <span>~</span>
-            <input type="text" inputmode="decimal" id="bookLogEndAmt" placeholder="${endPh}" onblur="this.value = formatBookPositionUnit(this.value, '${escapeBookJs(bookFmt)}')" class="w-16 bg-white border border-emerald-200/80 rounded-lg px-1.5 py-1 text-center font-mono text-[11px] text-stone-800">
+            <input type="text" inputmode="decimal" id="bookLogEndAmt" placeholder="${endPh}" onblur="this.value = formatBookPositionUnit(this.value, '${escapeBookJs(bookFmt)}', '${escapeBookJs(bookCat)}')" class="w-16 bg-white border border-emerald-200/80 rounded-lg px-1.5 py-1 text-center font-mono text-[11px] text-stone-800">
           </div>
           <div class="flex items-center gap-1.5 text-[10px] text-stone-500">
             <span>⏱️ 독서시간(선택):</span>
@@ -11270,7 +11676,7 @@ async function addBookReadingLog(bookId) {
   const logDate = document.getElementById('bookLogDate').value || currentDate;
   const startAmt = document.getElementById('bookLogStartAmt')?.value.trim() || '';
   const endAmt = document.getElementById('bookLogEndAmt')?.value.trim() || '';
-  const amount = formatBookRangeAmount(startAmt, endAmt, books[idx].format || '종이책');
+  const amount = formatBookRangeAmount(startAmt, endAmt, books[idx].format || '종이책', books[idx].category || '');
   const startTime = document.getElementById('bookLogStartTime').value.trim();
   const endTime = document.getElementById('bookLogEndTime').value.trim();
   const note = document.getElementById('bookLogNote').value.trim();
@@ -11357,6 +11763,8 @@ function openBookModal() {
 
   subscribeBookMetaSettings();
   injectBookSourceManageButton();
+  injectBookCategoryManageButton();
+  injectBookSerialStatusField();
   initBookTagsPickerUI();
 
   document.getElementById('bookEditId').value = '';
@@ -11369,7 +11777,9 @@ function openBookModal() {
   document.getElementById('bookCoverUrl').value = '';
   previewBookCoverFromUrl('');
 
-  if (document.getElementById('bookInputCategory')) document.getElementById('bookInputCategory').value = '소설·문학';
+  syncBookCategorySelectOptions(getBookCategoriesList()[0] || '소설·문학');
+  if (document.getElementById('bookInputSerialStatus')) document.getElementById('bookInputSerialStatus').value = '연재중';
+  syncBookSerialStatusVisibility();
   if (document.getElementById('bookInputStatus')) document.getElementById('bookInputStatus').value = 'reading';
   if (document.getElementById('bookInputFormat')) document.getElementById('bookInputFormat').value = '전자책';
   const defaultSrc = getBookSourcesList().includes('밀리의 서재') ? '밀리의 서재' : (getBookSourcesList()[0] || '구매·소장');
@@ -11412,6 +11822,8 @@ function openBookEditModal(id) {
 
   subscribeBookMetaSettings();
   injectBookSourceManageButton();
+  injectBookCategoryManageButton();
+  injectBookSerialStatusField();
   initBookTagsPickerUI();
 
   const existingCover = getBookCoverUrl(b);
@@ -11433,7 +11845,9 @@ function openBookEditModal(id) {
   document.getElementById('bookCoverUrl').value = existingCover;
   previewBookCoverFromUrl(existingCover);
 
-  if (document.getElementById('bookInputCategory')) document.getElementById('bookInputCategory').value = b.category || '소설·문학';
+  syncBookCategorySelectOptions(b.category || '소설·문학');
+  if (document.getElementById('bookInputSerialStatus')) document.getElementById('bookInputSerialStatus').value = b.serialStatus || '';
+  syncBookSerialStatusVisibility();
   if (document.getElementById('bookInputStatus')) document.getElementById('bookInputStatus').value = b.status || 'reading';
   if (document.getElementById('bookInputFormat')) document.getElementById('bookInputFormat').value = b.format || '종이책';
   syncBookSourceSelectOptions(b.source || '구매·소장');
@@ -11503,9 +11917,11 @@ function addBookEditLogField(logObj = {}) {
   const container = document.getElementById('bookLogsEditContainer');
   if (!container) return;
   const format = document.getElementById('bookInputFormat')?.value || '전자책';
-  const isPercentType = format === '전자책' || format === '오디오북';
-  const startPh = isPercentType ? '15%' : 'p.12';
-  const endPh = isPercentType ? '42%' : 'p.45';
+  const category = document.getElementById('bookInputCategory')?.value || '';
+  const isWebNovel = category === '웹소설';
+  const isPercentType = !isWebNovel && (format === '전자책' || format === '오디오북');
+  const startPh = isWebNovel ? '1화' : (isPercentType ? '15%' : 'p.12');
+  const endPh = isWebNovel ? '15화' : (isPercentType ? '42%' : 'p.45');
 
   const rawAmt = String(logObj.amount || '').trim();
   const amtParts = rawAmt.split('~').map(s => s.trim());
@@ -11519,9 +11935,9 @@ function addBookEditLogField(logObj = {}) {
     <input type="hidden" class="edit-book-log-id" value="${escapeBookHtml(logId)}">
     <div class="flex gap-1 items-center">
       <input type="date" value="${escapeBookHtml(logObj.date || currentDate)}" class="edit-book-log-date bg-stone-50 border border-stone-200 rounded px-1.5 py-0.5 text-[10px] font-mono">
-      <input type="text" inputmode="decimal" value="${escapeBookHtml(startAmt)}" placeholder="${startPh}" onblur="this.value = formatBookPositionUnit(this.value, document.getElementById('bookInputFormat')?.value || '종이책')" class="edit-book-log-start w-14 bg-stone-50 border border-stone-200 rounded px-1.5 py-0.5 text-center text-[11px] font-mono font-bold">
+      <input type="text" inputmode="decimal" value="${escapeBookHtml(startAmt)}" placeholder="${startPh}" onblur="this.value = formatBookPositionUnit(this.value, document.getElementById('bookInputFormat')?.value || '종이책', document.getElementById('bookInputCategory')?.value || '')" class="edit-book-log-start w-14 bg-stone-50 border border-stone-200 rounded px-1.5 py-0.5 text-center text-[11px] font-mono font-bold">
       <span class="text-[10px] text-stone-400">~</span>
-      <input type="text" inputmode="decimal" value="${escapeBookHtml(endAmt)}" placeholder="${endPh}" onblur="this.value = formatBookPositionUnit(this.value, document.getElementById('bookInputFormat')?.value || '종이책')" class="edit-book-log-end w-14 bg-stone-50 border border-stone-200 rounded px-1.5 py-0.5 text-center text-[11px] font-mono font-bold">
+      <input type="text" inputmode="decimal" value="${escapeBookHtml(endAmt)}" placeholder="${endPh}" onblur="this.value = formatBookPositionUnit(this.value, document.getElementById('bookInputFormat')?.value || '종이책', document.getElementById('bookInputCategory')?.value || '')" class="edit-book-log-end w-14 bg-stone-50 border border-stone-200 rounded px-1.5 py-0.5 text-center text-[11px] font-mono font-bold">
       <button type="button" onclick="this.closest('.book-edit-log-row').remove()" class="ml-auto text-stone-300 hover:text-rose-500 text-xs px-1">✕</button>
     </div>
     <div class="flex gap-1 items-center">
@@ -11542,9 +11958,11 @@ function addBookQuoteField(pageVal = '', textVal = '') {
   const container = document.getElementById('bookQuotesContainer');
   if (!container) return;
   const format = document.getElementById('bookInputFormat')?.value || '전자책';
-  const isPercentType = format === '전자책' || format === '오디오북';
-  const ph = isPercentType ? '42%' : 'p.42';
-  const formattedPos = formatBookPositionUnit(pageVal, format);
+  const category = document.getElementById('bookInputCategory')?.value || '';
+  const isWebNovel = category === '웹소설';
+  const isPercentType = !isWebNovel && (format === '전자책' || format === '오디오북');
+  const ph = isWebNovel ? '42화' : (isPercentType ? '42%' : 'p.42');
+  const formattedPos = formatBookPositionUnit(pageVal, format, category);
 
   const row = document.createElement('div');
   row.className = 'flex gap-1.5 items-start';
@@ -11573,6 +11991,10 @@ function saveBookMaster() {
   }
 
   const formatVal = document.getElementById('bookInputFormat')?.value || '전자책';
+  const categoryVal = document.getElementById('bookInputCategory')?.value || '소설·문학';
+  const serialStatusVal = categoryVal === '웹소설'
+    ? (document.getElementById('bookInputSerialStatus')?.value || '')
+    : '';
 
   const history = [];
   document.querySelectorAll('.book-edit-log-row').forEach(row => {
@@ -11580,7 +12002,7 @@ function saveBookMaster() {
     const date = row.querySelector('.edit-book-log-date')?.value || currentDate;
     const startAmt = row.querySelector('.edit-book-log-start')?.value.trim() || '';
     const endAmt = row.querySelector('.edit-book-log-end')?.value.trim() || '';
-    const amount = formatBookRangeAmount(startAmt, endAmt, formatVal);
+    const amount = formatBookRangeAmount(startAmt, endAmt, formatVal, categoryVal);
     const timeRange = row.querySelector('.edit-book-log-time')?.value.trim() || '';
     const note = row.querySelector('.edit-book-log-note')?.value.trim() || '';
     if (amount || note) {
@@ -11592,7 +12014,7 @@ function saveBookMaster() {
   const pageInputs = document.querySelectorAll('.quote-page-input');
   const textInputs = document.querySelectorAll('.quote-text-input');
   for (let i = 0; i < pageInputs.length; i++) {
-    const page = formatBookPositionUnit(pageInputs[i].value.trim(), formatVal);
+    const page = formatBookPositionUnit(pageInputs[i].value.trim(), formatVal, categoryVal);
     const text = textInputs[i].value.trim();
     if (page || text) quotes.push({ page, text });
   }
@@ -11611,7 +12033,8 @@ function saveBookMaster() {
     title,
     author: document.getElementById('bookInputAuthor')?.value.trim() || '',
     publisher: document.getElementById('bookInputPublisher')?.value.trim() || '',
-    category: document.getElementById('bookInputCategory')?.value || '소설·문학',
+    category: categoryVal,
+    serialStatus: serialStatusVal,
     status: statusVal,
     format: formatVal,
     source: document.getElementById('bookInputSource')?.value || '구매·소장',
@@ -13847,7 +14270,14 @@ function renderStatsSummaryModal() {
   if (!modalEl) return;
 
   const isBook = currentStatsDomain === 'book';
-  const rawList = isBook ? getBooksMaster() : (window.mingleMediaList || []);
+  const allRawList = isBook ? getBooksMaster() : (window.mingleMediaList || []);
+  const excludedWnCount = (isBook && window.mingleBookExcludeWebNovel)
+    ? allRawList.filter(item => isWebNovelBook(item)).length
+    : 0;
+  const rawList = (isBook && window.mingleBookExcludeWebNovel)
+    ? allRawList.filter(item => !isWebNovelBook(item))
+    : allRawList;
+
   const unit = isBook ? '권' : '편';
   const accentBtn = isBook ? 'bg-emerald-600 text-white' : 'bg-indigo-600 text-white';
   const accentSoft = isBook ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-indigo-50 text-indigo-800 border-indigo-200';
@@ -14136,6 +14566,14 @@ function renderStatsSummaryModal() {
           <button type="button" onclick="document.getElementById('modalStatsSummary').classList.add('hidden')" class="bg-stone-100 hover:bg-rose-100 hover:text-rose-500 text-stone-500 px-2 py-1 rounded-lg text-[10px] font-bold transition">✕ 닫기</button>
         </div>
       </div>
+      ${isBook ? `
+        <div class="flex items-center justify-between bg-stone-50 border border-stone-200/70 rounded-xl px-2.5 py-1.5 text-[10px]">
+          <span class="text-stone-500 font-bold">📕 웹소설 집계 ${window.mingleBookExcludeWebNovel ? `<span class="text-stone-400 font-normal">(제외${excludedWnCount > 0 ? ` · ${excludedWnCount}권` : ''})</span>` : `<span class="text-sky-700">(포함)</span>`}</span>
+          <button type="button" onclick="toggleBookExcludeWebNovel()" class="px-2 py-0.5 rounded-lg border font-bold transition ${window.mingleBookExcludeWebNovel ? 'bg-white text-stone-600 border-stone-200 hover:bg-emerald-50 hover:text-emerald-800' : 'bg-sky-100 text-sky-900 border-sky-200'}">
+            ${window.mingleBookExcludeWebNovel ? '포함하기' : '제외하기'}
+          </button>
+        </div>
+      ` : ''}
       ${bodyHtml}
     </div>
   `;
@@ -14453,7 +14891,7 @@ function getRecapTheme(domain) {
 
 function getRecapAvailableYears(domain) {
   const isBook = domain === 'book';
-  const rawList = isBook ? getBooksMaster() : (window.mingleMediaList || []);
+   (window.mingleMediaList || []);
   const thisYear = currentDate.slice(0, 4);
   const yearSet = new Set([thisYear]);
   rawList.forEach(item => {
@@ -14483,9 +14921,15 @@ function getRecapItemDateInScope(item, scope, ymStr, isBook) {
   return String(item.endDate || item.startDate || '');
 }
 
-function getRecapItems(domain, scope, year, month) {
+function getRecapItems(domain, scope, year, month, excludeWebNovel = null) {
   const isBook = domain === 'book';
-  const rawList = isBook ? getBooksMaster() : (window.mingleMediaList || []);
+  const shouldExcludeWn = isBook && (
+    excludeWebNovel !== null
+      ? !!excludeWebNovel
+      : !!(window._recapStudioState && window._recapStudioState.excludeWebNovel)
+  );
+  const rawList = (isBook ? getBooksMaster() : (window.mingleMediaList || []))
+    .filter(item => !(shouldExcludeWn && isWebNovelBook(item)));
   const yStr = String(year || currentDate.slice(0, 4));
   const ymStr = `${yStr}-${String(month || 1).padStart(2, '0')}`;
 
@@ -14963,7 +15407,7 @@ function drawCubeDecoProp(ctx, kind, cx, floorY, scale = 1) {
   ctx.scale(scale, scale);
 
   if (kind === 'cat') {
-    // 잠든 삼색 고양이
+    // 1. 잠든 삼색 고양이
     ctx.fillStyle = '#F7F1E7';
     ctx.strokeStyle = '#8C7A68';
     ctx.lineWidth = 2;
@@ -14999,16 +15443,16 @@ function drawCubeDecoProp(ctx, kind, cx, floorY, scale = 1) {
     ctx.lineCap = 'round';
     ctx.beginPath(); ctx.moveTo(30, -8); ctx.quadraticCurveTo(44, -6, 40, -18); ctx.stroke();
   } else if (kind === 'fern') {
-    // 미니 고사리 화분
+    // 2. 고사리 화분
     ctx.strokeStyle = '#688F6F';
     ctx.lineWidth = 4;
     ctx.lineCap = 'round';
     const stems = [
-      [-6, -34, -22, -52],
-      [0, -40, -10, -70],
-      [6, -42, 8, -74],
-      [12, -34, 28, -56],
-      [16, -24, 32, -36]
+      [-6, -28, -22, -44],
+      [0, -34, -10, -56],
+      [6, -34, 8, -58],
+      [12, -28, 28, -46],
+      [16, -20, 32, -30]
     ];
     stems.forEach(([x1, y1, x2, y2]) => {
       ctx.beginPath();
@@ -15027,7 +15471,7 @@ function drawCubeDecoProp(ctx, kind, cx, floorY, scale = 1) {
     ctx.lineWidth = 2;
     ctx.stroke();
   } else if (kind === 'mug') {
-    // 머그컵 & 스팀
+    // 3. 머그컵 & 스팀
     ctx.strokeStyle = '#C7BCB0';
     ctx.lineWidth = 2.4;
     ctx.lineCap = 'round';
@@ -15037,17 +15481,14 @@ function drawCubeDecoProp(ctx, kind, cx, floorY, scale = 1) {
       ctx.quadraticCurveTo(ox + (i % 2 === 0 ? -4 : 4), -52, ox, -62);
       ctx.stroke();
     });
-    // 받침 접시
     ctx.fillStyle = '#E6DDD0';
     drawRoundedRectCanvas(ctx, -24, -6, 48, 6, 3);
     ctx.fill();
-    // 손잡이
     ctx.strokeStyle = '#9C7E65';
     ctx.lineWidth = 4;
     ctx.beginPath();
     ctx.arc(17, -21, 9, -Math.PI / 2, Math.PI / 2);
     ctx.stroke();
-    // 컵 몸체
     ctx.fillStyle = '#FAF5EC';
     drawRoundedRectCanvas(ctx, -17, -36, 34, 30, 6);
     ctx.fill();
@@ -15057,7 +15498,7 @@ function drawCubeDecoProp(ctx, kind, cx, floorY, scale = 1) {
     ctx.fillStyle = '#C7A98E';
     ctx.fillRect(-15, -24, 30, 5);
   } else if (kind === 'stack') {
-    // 눕힌 책 더미 + 작은 꽃병
+    // 4. 눕힌 책 더미 + 작은 꽃병
     const layers = [
       { w: 72, h: 14, col: '#95AA9A', ox: 0 },
       { w: 62, h: 13, col: '#D6B89C', ox: -3 },
@@ -15075,7 +15516,6 @@ function drawCubeDecoProp(ctx, kind, cx, floorY, scale = 1) {
       ctx.fillStyle = 'rgba(255,255,255,0.45)';
       ctx.fillRect(ly.ox - ly.w / 2 + 5, y + 3, 18, ly.h - 6);
     });
-    // 작은 꽃병
     ctx.strokeStyle = '#688F6F';
     ctx.lineWidth = 2.5;
     ctx.beginPath();
@@ -15090,8 +15530,8 @@ function drawCubeDecoProp(ctx, kind, cx, floorY, scale = 1) {
     ctx.strokeStyle = '#C9BFB0';
     ctx.lineWidth = 1.5;
     ctx.stroke();
-  } else {
-    // 미니 스탠드 조명
+  } else if (kind === 'lamp') {
+    // 5. 미니 스탠드 조명
     ctx.fillStyle = 'rgba(251, 226, 155, 0.35)';
     ctx.beginPath();
     ctx.moveTo(-18, -42); ctx.lineTo(18, -42); ctx.lineTo(28, -4); ctx.lineTo(-28, -4); ctx.closePath();
@@ -15101,9 +15541,7 @@ function drawCubeDecoProp(ctx, kind, cx, floorY, scale = 1) {
     ctx.fill();
     ctx.strokeStyle = '#8C745A';
     ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(0, -7); ctx.lineTo(0, -44);
-    ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, -7); ctx.lineTo(0, -44); ctx.stroke();
     ctx.fillStyle = '#82A089';
     ctx.beginPath();
     ctx.moveTo(-14, -64); ctx.lineTo(14, -64); ctx.lineTo(22, -42); ctx.lineTo(-22, -42); ctx.closePath();
@@ -15111,6 +15549,174 @@ function drawCubeDecoProp(ctx, kind, cx, floorY, scale = 1) {
     ctx.strokeStyle = '#5C7461';
     ctx.lineWidth = 1.6;
     ctx.stroke();
+  } else if (kind === 'teapot') {
+    // 6. 따뜻한 티팟(찻주전자)
+    ctx.fillStyle = '#E8DDD0';
+    drawRoundedRectCanvas(ctx, -26, -5, 52, 5, 2.5);
+    ctx.fill();
+    // 주둥이
+    ctx.strokeStyle = '#9C7E65';
+    ctx.lineWidth = 5;
+    ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-16, -22); ctx.quadraticCurveTo(-29, -24, -30, -34); ctx.stroke();
+    // 손잡이
+    ctx.lineWidth = 3.5;
+    ctx.beginPath(); ctx.arc(17, -23, 9, -Math.PI * 0.55, Math.PI * 0.55); ctx.stroke();
+    // 몸체
+    ctx.fillStyle = '#D5A98A';
+    ctx.strokeStyle = '#8F6A52';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(0, -21, 20, 17, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // 뚜껑 & 꼭지
+    ctx.fillStyle = '#EFE6D8';
+    ctx.beginPath(); ctx.ellipse(0, -36, 12, 4, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, -42, 3.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  } else if (kind === 'candle') {
+    // 7. 유리컵 향초
+    ctx.fillStyle = 'rgba(253, 224, 130, 0.34)';
+    ctx.beginPath(); ctx.arc(0, -54, 16, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#6B5D4D';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(0, -40); ctx.lineTo(0, -47); ctx.stroke();
+    // 불꽃
+    ctx.fillStyle = '#F2B84B';
+    ctx.beginPath();
+    ctx.moveTo(0, -64); ctx.quadraticCurveTo(6, -54, 0, -48); ctx.quadraticCurveTo(-6, -54, 0, -64);
+    ctx.fill();
+    // 컵 몸체
+    ctx.fillStyle = '#FAF5EC';
+    drawRoundedRectCanvas(ctx, -18, -36, 36, 36, 6);
+    ctx.fill();
+    ctx.strokeStyle = '#C4B6A4';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#E5D3B8';
+    ctx.fillRect(-16, -24, 32, 12);
+    ctx.fillStyle = '#D9C3A3';
+    drawRoundedRectCanvas(ctx, -19, -4, 38, 4, 2);
+    ctx.fill();
+  } else if (kind === 'terrarium') {
+    // 8. 유리병 테라리움
+    ctx.fillStyle = '#EAF1EC';
+    ctx.strokeStyle = '#9BB0A1';
+    ctx.lineWidth = 2;
+    drawRoundedRectCanvas(ctx, -20, -48, 40, 48, 12);
+    ctx.fill();
+    ctx.stroke();
+    // 코르크 뚜껑
+    ctx.fillStyle = '#C49F75';
+    drawRoundedRectCanvas(ctx, -10, -56, 20, 9, 3);
+    ctx.fill();
+    ctx.strokeStyle = '#91724E';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    // 흙 & 이끼
+    ctx.fillStyle = '#A88E72';
+    drawRoundedRectCanvas(ctx, -17, -14, 34, 11, 5);
+    ctx.fill();
+    ctx.fillStyle = '#88B088';
+    ctx.beginPath(); ctx.ellipse(-5, -15, 9, 5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(7, -15, 7, 4, 0, 0, Math.PI * 2); ctx.fill();
+    // 미니 새싹
+    ctx.strokeStyle = '#5D8763';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath(); ctx.moveTo(0, -16); ctx.lineTo(0, -34); ctx.stroke();
+    ctx.fillStyle = '#73A67C';
+    ctx.beginPath(); ctx.ellipse(-6, -32, 6, 3.5, -0.5, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(6, -30, 6, 3.5, 0.5, 0, Math.PI * 2); ctx.fill();
+  } else if (kind === 'yarn') {
+    // 9. 뜨개 털실 바구니
+    // 바늘
+    ctx.strokeStyle = '#9C7E65';
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-12, -26); ctx.lineTo(-24, -60); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(8, -28); ctx.lineTo(24, -56); ctx.stroke();
+    // 털실 뭉치
+    ctx.fillStyle = '#D9A7AE';
+    ctx.beginPath(); ctx.arc(-9, -30, 12, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#A3BDD1';
+    ctx.beginPath(); ctx.arc(10, -28, 11, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.arc(-9, -30, 8, 0.2, 2.5); ctx.stroke();
+    ctx.beginPath(); ctx.arc(10, -28, 7, 1.0, 3.2); ctx.stroke();
+    // 바구니
+    ctx.fillStyle = '#D8BE9A';
+    ctx.strokeStyle = '#A88B63';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-24, -24); ctx.lineTo(24, -24); ctx.lineTo(18, 0); ctx.lineTo(-18, 0); ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(130,98,64,0.35)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.moveTo(-22, -16); ctx.lineTo(22, -16); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-20, -8); ctx.lineTo(20, -8); ctx.stroke();
+  } else if (kind === 'cactus') {
+    // 10. 미니 선인장 토분
+    ctx.fillStyle = '#7FA37F';
+    ctx.strokeStyle = '#537054';
+    ctx.lineWidth = 1.8;
+    // 옆 팔
+    drawRoundedRectCanvas(ctx, -20, -48, 11, 18, 5.5); ctx.fill(); ctx.stroke();
+    drawRoundedRectCanvas(ctx, 10, -44, 10, 15, 5); ctx.fill(); ctx.stroke();
+    // 몸체
+    drawRoundedRectCanvas(ctx, -11, -60, 22, 36, 11); ctx.fill(); ctx.stroke();
+    // 작은 꽃
+    ctx.fillStyle = '#E6A8B2';
+    ctx.beginPath(); ctx.arc(0, -63, 4.8, 0, Math.PI * 2); ctx.fill();
+    // 토분
+    ctx.fillStyle = '#CF9578';
+    ctx.strokeStyle = '#9C6950';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-17, -24); ctx.lineTo(17, -24); ctx.lineTo(12, 0); ctx.lineTo(-12, 0); ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    drawRoundedRectCanvas(ctx, -19, -28, 38, 6, 3); ctx.fill(); ctx.stroke();
+  } else if (kind === 'hourglass') {
+    // 11. 원목 모래시계
+    ctx.fillStyle = '#FAF5EC';
+    ctx.strokeStyle = '#B8A898';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(-13, -52); ctx.lineTo(13, -52); ctx.lineTo(2, -30); ctx.lineTo(13, -8); ctx.lineTo(-13, -8); ctx.lineTo(-2, -30); ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    // 모래
+    ctx.fillStyle = '#DFC498';
+    ctx.beginPath(); ctx.moveTo(-7, -42); ctx.lineTo(7, -42); ctx.lineTo(1, -32); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(-11, -8); ctx.lineTo(11, -8); ctx.lineTo(0, -21); ctx.closePath(); ctx.fill();
+    // 기둥 & 받침
+    ctx.strokeStyle = '#9C7E65';
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(-15, -52); ctx.lineTo(-15, -8); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(15, -52); ctx.lineTo(15, -8); ctx.stroke();
+    ctx.fillStyle = '#A8896C';
+    drawRoundedRectCanvas(ctx, -19, -58, 38, 6, 3); ctx.fill();
+    drawRoundedRectCanvas(ctx, -19, -6, 38, 6, 3); ctx.fill();
+  } else {
+    // 12. 미니 지구본
+    ctx.fillStyle = '#A8896C';
+    drawRoundedRectCanvas(ctx, -16, -6, 32, 6, 3); ctx.fill();
+    ctx.strokeStyle = '#8C7056';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath(); ctx.moveTo(0, -6); ctx.lineTo(0, -18); ctx.stroke();
+    // 기울어진 고리
+    ctx.lineWidth = 2.6;
+    ctx.beginPath(); ctx.arc(0, -40, 24, -Math.PI * 0.28, Math.PI * 0.72); ctx.stroke();
+    // 지구 구체
+    ctx.fillStyle = '#A7C7D4';
+    ctx.beginPath(); ctx.arc(0, -40, 19, 0, Math.PI * 2); ctx.fill();
+    // 대륙 무늬
+    ctx.fillStyle = '#8EB08E';
+    ctx.beginPath(); ctx.ellipse(-6, -45, 7, 5, -0.3, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(7, -34, 6, 8, 0.4, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#6E8894';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.arc(0, -40, 19, 0, Math.PI * 2); ctx.stroke();
   }
 
   ctx.restore();
@@ -15154,23 +15760,85 @@ function drawSingleBookSpine(ctx, b, bx, floorY, bw, bh, spineColor, leanAngle =
     ctx.fillText('★', bw / 2, 29);
   }
 
-  // 세로 제목
+  // 정자 세로쓰기 (책 / 제 / 목 · 자동 축소 후 넘치면 ⋮)
   if (bw >= 17) {
-    ctx.save();
-    const topStart = rating >= 4.0 ? 37 : 21;
-    const titleCenterY = topStart + (bh - topStart - 20) / 2;
-    const maxTitleLen = bh - topStart - 26;
-    if (maxTitleLen > 24) {
-      ctx.translate(bw / 2, titleCenterY);
-      ctx.rotate(-Math.PI / 2);
+    const topStart = rating >= 4.0 ? 38 : 22;
+    const botPad = 20;
+    const availH = bh - topStart - botPad;
+    const rawTitle = String(b.title || '').trim();
+    if (rawTitle && availH >= 28) {
+      const chars = Array.from(rawTitle);
+      const isSpace = ch => /\s/.test(ch);
+      const isSmallPunct = ch => /[·.,'"`:;!?~\-—()\[\]<>]/.test(ch);
+
+      const computePlan = (fs) => {
+        const lineH = fs * 1.08;
+        const spaceH = fs * 0.34;
+        const punctH = fs * 0.72;
+        const stepOf = ch => isSpace(ch) ? spaceH : (isSmallPunct(ch) ? punctH : lineH);
+        const total = chars.reduce((s, ch) => s + stepOf(ch), 0);
+        return { fs, stepOf, total };
+      };
+
+      const maxFs = Math.max(10, Math.min(15, Math.round(bw * 0.44)));
+      const minFs = 9;
+      let plan = computePlan(maxFs);
+
+      for (let fs = maxFs; fs >= minFs; fs -= 0.5) {
+        const p = computePlan(fs);
+        plan = p;
+        if (p.total <= availH) break;
+      }
+
+      let drawChars = chars;
+      let truncated = false;
+      if (plan.total > availH) {
+        const ellipH = plan.fs * 0.95;
+        let used = 0;
+        const fitted = [];
+        for (let i = 0; i < chars.length; i++) {
+          const ch = chars[i];
+          const step = plan.stepOf(ch);
+          if (used + step + ellipH > availH) {
+            truncated = true;
+            break;
+          }
+          fitted.push(ch);
+          used += step;
+        }
+        while (fitted.length > 0 && isSpace(fitted[fitted.length - 1])) fitted.pop();
+        drawChars = fitted;
+      }
+
+      const finalH = drawChars.reduce((s, ch) => s + plan.stepOf(ch), 0) + (truncated ? plan.fs * 0.95 : 0);
+      let cy = topStart + Math.max(0, (availH - finalH) / 2);
+
       ctx.fillStyle = textColor;
-      const fontSize = Math.max(10, Math.min(15, Math.round(bw * 0.36)));
-      ctx.font = `700 ${fontSize}px ${RECAP_FONT_BASE}`;
+      ctx.font = `700 ${plan.fs}px ${RECAP_FONT_BASE}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(fitTextCanvas(ctx, b.title || '', maxTitleLen), 0, 0.5);
+
+      drawChars.forEach(ch => {
+        const step = plan.stepOf(ch);
+        if (!isSpace(ch)) {
+          if (/[:\-—~()\[\]<>]/.test(ch)) {
+            ctx.save();
+            ctx.translate(bw / 2, cy + step / 2);
+            ctx.rotate(Math.PI / 2);
+            ctx.fillText(ch, 0, 0);
+            ctx.restore();
+          } else {
+            ctx.fillText(ch, bw / 2, cy + step / 2);
+          }
+        }
+        cy += step;
+      });
+
+      if (truncated) {
+        ctx.fillText('⋮', bw / 2, cy + plan.fs * 0.45);
+      }
+      ctx.textBaseline = 'alphabetic';
     }
-    ctx.restore();
   }
 
   ctx.restore();
@@ -15223,11 +15891,10 @@ function buildRecapShelfImage(items, imgMap, colorMap, meta, spec) {
 
   const FRAME_SIDE = 18;
   const FRAME_TOP = 18;
-  const FRAME_BOT = 32; // 하단 칸 명패 공간 포함
+  const FRAME_BOT = 32;
   const DIV_X = 14;
-  const DIV_Y = 28; // 칸 사이 선반 두께(명패 공간)
+  const DIV_Y = 28;
 
-  // 외곽 원목 책장 프레임
   ctx.fillStyle = '#D5B891';
   drawRoundedRectCanvas(ctx, SHELF_X, shelfTop, SHELF_W, SHELF_H, 16);
   ctx.fill();
@@ -15247,29 +15914,40 @@ function buildRecapShelfImage(items, imgMap, colorMap, meta, spec) {
     byMonth[Math.min(11, Math.max(0, (mNum || 1) - 1))].push(b);
   });
 
-  // 5종 소품 골고루 순환 (고양이 쏠림 방지)
-  const baseProps = ['cat', 'fern', 'mug', 'stack', 'lamp'];
-  let decoQueue = [];
-  const takeCubeProp = (allowCat = true) => {
-    if (decoQueue.length === 0) {
-      const rot = hashRecapSeed(meta.year) % baseProps.length;
-      decoQueue = [...baseProps.slice(rot), ...baseProps.slice(0, rot)];
+  // 12종 소품 중복 없는 연도별 셔플 큐
+  const baseProps = ['cat', 'fern', 'mug', 'stack', 'lamp', 'teapot', 'candle', 'terrarium', 'yarn', 'cactus', 'hourglass', 'globe'];
+  const buildShuffledProps = (seedOffset = 0) => {
+    const arr = [...baseProps];
+    let s = (hashRecapSeed(meta.year) + seedOffset * 97 + 13) % 2147483647;
+    if (s <= 0) s += 2147483646;
+    const nextRand = () => {
+      s = (s * 16807) % 2147483647;
+      return (s - 1) / 2147483646;
+    };
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(nextRand() * (i + 1));
+      const tmp = arr[i]; arr[i] = arr[j]; arr[j] = tmp;
     }
+    return arr;
+  };
+  let shuffleRound = 0;
+  let decoQueue = buildShuffledProps(shuffleRound++);
+  const takeCubeProp = (allowCat = true) => {
+    if (decoQueue.length === 0) decoQueue = buildShuffledProps(shuffleRound++);
     if (!allowCat) {
-      let nonCatIdx = decoQueue.findIndex(k => k !== 'cat');
-      if (nonCatIdx === -1) {
-        const rot = hashRecapSeed(meta.year) % baseProps.length;
-        decoQueue = [...decoQueue, ...baseProps.slice(rot), ...baseProps.slice(0, rot)];
-        nonCatIdx = decoQueue.findIndex(k => k !== 'cat');
+      let idx = decoQueue.findIndex(k => k !== 'cat');
+      if (idx === -1) {
+        decoQueue = [...decoQueue, ...buildShuffledProps(shuffleRound++)];
+        idx = decoQueue.findIndex(k => k !== 'cat');
       }
-      return decoQueue.splice(nonCatIdx, 1)[0];
+      return decoQueue.splice(idx, 1)[0];
     }
     return decoQueue.shift();
   };
 
   const cellsToDraw = isYear
-    ? Array.from({ length: 12 }, (_, mIdx) => ({ list: byMonth[mIdx], label: `${mIdx + 1}월`, seedIdx: mIdx }))
-    : [{ list: items, label: `${meta.month}월`, seedIdx: (meta.month || 1) - 1 }];
+    ? Array.from({ length: 12 }, (_, mIdx) => ({ list: byMonth[mIdx], label: `${mIdx + 1}월` }))
+    : [{ list: items, label: `${meta.month}월` }];
 
   cellsToDraw.forEach((cellInfo, idx) => {
     const r = Math.floor(idx / cols);
@@ -15277,14 +15955,12 @@ function buildRecapShelfImage(items, imgMap, colorMap, meta, spec) {
     const cx = SHELF_X + FRAME_SIDE + c * (cellW + DIV_X);
     const cy = shelfTop + FRAME_TOP + r * (cellH + DIV_Y);
 
-    // 칸 안쪽 배경 (아늑한 따뜻한 벽면)
     ctx.save();
     drawRoundedRectCanvas(ctx, cx, cy, cellW, cellH, 6);
     ctx.clip();
     ctx.fillStyle = '#F3ECE0';
     ctx.fillRect(cx, cy, cellW, cellH);
 
-    // 안쪽 위·좌 은은한 그림자
     const topGrad = ctx.createLinearGradient(0, cy, 0, cy + 22);
     topGrad.addColorStop(0, 'rgba(92,73,60,0.12)');
     topGrad.addColorStop(1, 'rgba(92,73,60,0)');
@@ -15304,9 +15980,8 @@ function buildRecapShelfImage(items, imgMap, colorMap, meta, spec) {
     const maxBookH = cellH - (isYear ? 28 : 48);
 
     if (list.length === 0) {
-      // 빈 달 칸: 가운데 아기자기한 소품 배치
       const kind = takeCubeProp(true);
-      const propScale = isYear ? Math.min(1.05, Math.min(cellW / 195, cellH / 215)) : 1.3;
+      const propScale = isYear ? Math.min(1.08, Math.min(cellW / 185, cellH / 205)) : 1.3;
       drawCubeDecoProp(ctx, kind, cx + cellW / 2, floorY, propScale);
     } else {
       const spineGap = list.length >= 9 ? 3 : (isYear ? 5 : 9);
@@ -15332,7 +16007,9 @@ function buildRecapShelfImage(items, imgMap, colorMap, meta, spec) {
       let cursorX = startX;
       list.forEach((b, bIdx) => {
         const bw = widths[bIdx];
-        const hVar = 0.74 + ((hashRecapSeed(b.id || b.title) % 21) / 100);
+        const titleLen = String(b.title || '').trim().length;
+        const hBase = 0.76 + ((hashRecapSeed(b.id || b.title) % 19) / 100);
+        const hVar = titleLen >= 10 ? Math.max(0.88, hBase) : hBase;
         const bh = Math.round(maxBookH * Math.min(1, hVar));
         const rawCol = colorMap[b.id] || getRecapItemFallbackColor(b, bIdx);
         const spineCol = toneDownSpineColor(rawCol);
@@ -15347,20 +16024,18 @@ function buildRecapShelfImage(items, imgMap, colorMap, meta, spec) {
         const propKind = takeCubeProp(freeRight >= 88);
         const propScale = propKind === 'cat'
           ? Math.min(isYear ? 0.92 : 1.15, (freeRight - 6) / 96)
-          : Math.min(isYear ? 0.9 : 1.05, (freeRight - 6) / 80);
+          : Math.min(isYear ? 0.92 : 1.05, (freeRight - 6) / 76);
         const propCenterX = cursorX + freeRight / 2;
         drawCubeDecoProp(ctx, propKind, propCenterX, floorY, propScale);
       }
     }
     ctx.restore();
 
-    // 칸 테두리 하이라이트 (원목 입체감)
     ctx.strokeStyle = 'rgba(130,98,64,0.22)';
     ctx.lineWidth = 1.4;
     drawRoundedRectCanvas(ctx, cx, cy, cellW, cellH, 6);
     ctx.stroke();
 
-    // 선반 판자 위 월별 명패
     const plankCenterY = cy + cellH + (r === rows - 1 ? FRAME_BOT : DIV_Y) / 2;
     drawShelfCubeNameplate(ctx, cellInfo.label, list.length, cx + cellW / 2, plankCenterY, cellW);
   });
@@ -15757,10 +16432,17 @@ function buildRecapPosterImage(items, imgMap, colorMap, meta, spec) {
   ctx.lineWidth = 2;
   ctx.stroke();
 
-  const funTail = theme.isBook
-    ? (summary.totalPages > 0 ? `  ·  🍞 식빵 ${(summary.totalPages / 600).toFixed(1)}봉지` : '')
-    : `  ·  🍿 팝콘 ${summary.totalCount}통`;
-  const bottomSummaryText = `${summary.pillText}${funTail}`;
+  const tagCounts = {};
+  items.forEach(item => {
+    const tags = theme.isBook ? getBookItemTags(item) : getMediaItemTags(item);
+    tags.forEach(t => {
+      const clean = String(t || '').trim();
+      if (clean) tagCounts[clean] = (tagCounts[clean] || 0) + 1;
+    });
+  });
+  const topTagEntry = Object.entries(tagCounts).sort((a, b) => b[1] - a[1])[0];
+  const topTagTail = topTagEntry ? `  ·  최다 #${topTagEntry[0]}` : '';
+  const bottomSummaryText = `${summary.pillText}${topTagTail}`;
   ctx.fillStyle = '#292524';
   ctx.font = `800 ${isSquare ? 22 : 25}px ${RECAP_FONT_BASE}`;
   ctx.textAlign = 'center';
@@ -15803,6 +16485,7 @@ function openRecapStudioModal(initialScope = 'year') {
     year: defaultYear,
     month: defaultMonth,
     ratio: (window._recapStudioState && RECAP_RATIO_SPECS[window._recapStudioState.ratio]) ? window._recapStudioState.ratio : '4:5',
+    excludeWebNovel: isBook ? !!window.mingleBookExcludeWebNovel : false,
     styles: { card: true, bar: true, shelf: isBook, collage: true, poster: true }
   };
 
@@ -15845,18 +16528,23 @@ function toggleRecapStudioStyle(styleKey, checked) {
   window._recapStudioState.styles[styleKey] = !!checked;
 }
 
+function toggleRecapStudioExcludeWebNovel(checked) {
+  window._recapStudioState.excludeWebNovel = !!checked;
+  renderRecapStudioModal();
+}
+
 function renderRecapStudioModal() {
   const modal = document.getElementById('modalRecapStudio');
   if (!modal) return;
   const st = window._recapStudioState;
   const theme = getRecapTheme(st.domain);
   const years = getRecapAvailableYears(st.domain);
-  const previewCount = getRecapItems(st.domain, st.scope, st.year, st.month).length;
+  const previewCount = getRecapItems(st.domain, st.scope, st.year, st.month, st.excludeWebNovel).length;
 
   const styleDefs = [
     { key: 'card', label: '월별 카드형 (3줄 압축)' },
-    { key: 'bar', label: st.scope === 'year' ? '표지 막대형 (리더스식)' : '주차별 표지 막대형' },
-    ...(theme.isBook ? [{ key: 'shelf', label: '감성 책장형 (책등)' }] : []),
+    { key: 'bar', label: st.scope === 'year' ? '표지 막대형 (상·하반기 2단)' : '주차별 표지 막대형' },
+    ...(theme.isBook ? [{ key: 'shelf', label: '12칸 큐브 책장형 (월별 책등)' }] : []),
     { key: 'collage', label: '표지 콜라주형 (모자이크)' },
     { key: 'poster', label: '통계 포스터형 (인포그래픽)' }
   ];
@@ -15867,13 +16555,13 @@ function renderRecapStudioModal() {
   }).join('');
 
   const yearOpts = years.map(y => {
-    const cnt = getRecapItems(st.domain, 'year', y, 1).length;
+    const cnt = getRecapItems(st.domain, 'year', y, 1, st.excludeWebNovel).length;
     return `<option value="${y}" ${y === st.year ? 'selected' : ''}>${y}년 (${cnt}${theme.unit})</option>`;
   }).join('');
 
   const monthOpts = Array.from({ length: 12 }, (_, idx) => {
     const m = idx + 1;
-    const cnt = getRecapItems(st.domain, 'month', st.year, m).length;
+    const cnt = getRecapItems(st.domain, 'month', st.year, m, st.excludeWebNovel).length;
     return `<option value="${m}" ${m === st.month ? 'selected' : ''}>${m}월 (${cnt}${theme.unit})</option>`;
   }).join('');
 
@@ -15900,6 +16588,12 @@ function renderRecapStudioModal() {
             ${st.scope === 'month' ? `<select onchange="setRecapStudioMonth(this.value)" class="flex-1 bg-stone-50 border border-stone-200 rounded-xl px-2.5 py-1.5 text-[11px] font-bold text-stone-800">${monthOpts}</select>` : ''}
           </div>
         </div>
+        ${theme.isBook ? `
+          <label class="flex items-center justify-between gap-2 bg-stone-50 border border-stone-200/80 rounded-xl px-2.5 py-1.5 text-[11px] font-bold text-stone-700 cursor-pointer select-none">
+            <span>📕 웹소설 제외하고 집계</span>
+            <input type="checkbox" ${st.excludeWebNovel ? 'checked' : ''} onchange="toggleRecapStudioExcludeWebNovel(this.checked)" class="rounded accent-emerald-600 w-3.5 h-3.5">
+          </label>
+        ` : ''}
 
         <!-- 비율 선택 -->
         <div class="space-y-1.5">
@@ -15934,7 +16628,7 @@ async function runRecapStudioGenerate() {
   const st = window._recapStudioState;
   const theme = getRecapTheme(st.domain);
   const spec = RECAP_RATIO_SPECS[st.ratio] || RECAP_RATIO_SPECS['4:5'];
-  const items = getRecapItems(st.domain, st.scope, st.year, st.month);
+  const items = getRecapItems(st.domain, st.scope, st.year, st.month, st.excludeWebNovel);
 
   if (items.length === 0) {
     alert(`선택한 기간(${st.scope === 'month' ? `${st.year}년 ${st.month}월` : `${st.year}년`})에 기록된 내역이 없어요!`);
